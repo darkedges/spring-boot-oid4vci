@@ -65,9 +65,7 @@ The demo creates its signing keys, certificate authorities and secrets under ign
 
 ## Record
 
-The narration (`voiceover.json`), RUNBOOK.md and any earlier video still describe the bank issuing and verifying for itself, which
-it no longer does. They are to be updated and the video recorded again. `make demo-rehearse` runs the current flow. For a refused
-sign-in the wallet says its presentation was sent, and the bank's page says access was refused.
+For a refused sign-in the wallet says its presentation was sent, and the bank's page says access was refused: the bank decides.
 
 ```powershell
 make demo-reset
@@ -87,8 +85,8 @@ native production builds. The simulated proofing callback is available only in
 the loopback demo broker and uses the isolated issuer's secret. The issuer stamps
 `showcase-simulated` assurance, which the ordinary bank rejects.
 
-The recommended playback is `artifacts/onboarding-directed.mp4` (about 6 minutes
-33 seconds), also saved as `onboarding-short.mp4`. It removes idle time after each scene, retaining all narration and
+The recommended playback is `artifacts/onboarding-directed.mp4` (about 6 and a
+half minutes), also saved as `onboarding-short.mp4`. It removes idle time after each scene, retaining all narration and
 recorded actions with a short pause before the next scene. Selectable English
 subtitles are retimed to match. Recording and rendering generate both versions.
 Use `make demo-shorten` to regenerate the shorter cut from an existing completed

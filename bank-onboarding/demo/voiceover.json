@@ -11,7 +11,7 @@
       "scene": 1,
       "label": "Risk E Bank: identity to staff access",
       "action": "title",
-      "text": "Risk E Bank is a fictional bank. This demonstration follows one new staff member from an HR invitation to credential-based sign-in. The bank and credential protocols are real. Passport capture and biometric findings are explicitly simulated, with isolated identities, keys, email and data. No physical Passport or Android secure storage is being demonstrated."
+      "text": "Risk E Bank is a fictional bank. We follow one new staff member from HR invitation to sign-in. The applications and protocols are real, with shared services issuing and verifying. Passport capture and biometric findings are explicitly simulated, with isolated identities, keys, email and data. No physical Passport or Android secure storage is being demonstrated."
     },
     {
       "start": 24.52,
@@ -39,7 +39,7 @@
       "scene": 5,
       "label": "A Passport presentation request",
       "action": "request",
-      "text": "Morgan starts a Passport presentation. The bank creates a request containing the required claims, a nonce and an expiry. The wallet reads the actual QR payload through the demo scan bridge. Because this fresh wallet has no Passport credential, it opens Identity Proofing. The bridge simulates app switching, not a successful protocol response."
+      "text": "Morgan starts a Passport presentation. The bank asks the shared verifier for a signed request, listing the required claims. The wallet reads the actual QR payload through the demo scan bridge. Because this fresh wallet has no Passport credential, it offers Identity Proofing. The bridge simulates app switching, not a successful protocol response."
     },
     {
       "start": 107.37,
@@ -53,7 +53,7 @@
       "scene": 7,
       "label": "Consent and holder-bound presentation",
       "action": "passport_present",
-      "text": "Identity Proofing returns control to the wallet. Morgan accepts the Passport offer and the wallet obtains a signed, holder-bound credential. The wallet validates it before resuming the original bank request. Morgan reviews the disclosures and approves sending them. The bank validates the signature, holder proof, nonce, expiry and required evidence. Browser polling detects the accepted presentation."
+      "text": "Identity Proofing returns control to the wallet. Morgan accepts the Passport offer and the wallet obtains a signed, holder-bound credential. The wallet validates it before resuming the original bank request. Morgan reviews the disclosures and approves sending them. The verifier checks signature, holder and nonce. The bank collects the result and judges the evidence."
     },
     {
       "start": 165.27,
@@ -67,14 +67,14 @@
       "scene": 9,
       "label": "The bank issues a staff credential",
       "action": "collect",
-      "text": "Morgan opens the approved staff credential offer in the same wallet that presented the Passport. The bank checks that approval is still valid and that the holder key matches. After Morgan accepts, the bank issues a staff credential. Its staff identifier is separate from the Passport identity. The wallet stores one validated current credential for this bank and type."
+      "text": "Morgan opens the approved staff credential offer in the same wallet that presented the Passport. Before signing, the shared issuer asks the bank whether approval stands and the holder key matches. Then it issues the staff credential. Its staff identifier is separate from the Passport identity. The wallet stores one validated current credential for this bank and type."
     },
     {
       "start": 209.44,
       "scene": 10,
       "label": "A new staff member signs in",
       "action": "signin",
-      "text": "Morgan starts staff sign-in from a fresh bank browser page. This request asks for the bank staff credential, not the Passport. The wallet selects the current credential, displays its staff identifier, and asks for consent. The bank validates the signed presentation and checks current staff status before establishing the browser session. A wallet success modal confirms acceptance, and closing it returns to wallet Home."
+      "text": "Morgan starts staff sign-in from a fresh bank browser page. This request asks for the bank staff credential, not the Passport. The wallet selects the current credential, displays its staff identifier, and asks for consent. The verifier validates it, and the bank checks current staff status before signing Morgan in. The wallet confirms it was sent."
     },
     {
       "start": 235.44,
@@ -88,7 +88,7 @@
       "scene": 12,
       "label": "Old access is refused",
       "action": "deny",
-      "text": "Refreshing the existing staff portal no longer grants access. Morgan also tries a fresh staff credential presentation using the retained old credential, and the bank rejects it. The wallet reports the unsuccessful presentation and returns Home when closed. This demonstrates that deleting a wallet copy is not the security boundary: the bank independently enforces current access state."
+      "text": "Refreshing the existing staff portal no longer grants access. Morgan also tries a fresh staff credential presentation using the retained old credential, and the bank rejects it. The wallet only knows it was sent; the bank page shows the refusal. This demonstrates that deleting a wallet copy is not the security boundary: the bank independently enforces current access state."
     },
     {
       "start": 282.02,

@@ -45,7 +45,8 @@ function helper(){
  return fetch('http://localhost:43100/').then(r=>r.ok,()=>false).then(running=>{if(running)return;const log=openSync('artifacts/server.log','a');const child=spawn(process.execPath,[resolve(dir,'server.mjs')],{cwd:dir,env,detached:true,windowsHide:true,stdio:['ignore',log,log]});child.unref();writeFileSync('runtime/server.pid',String(child.pid));});
 }
 async function build(){
- for(const name of ['passport','bank'])if(!existsSync('runtime/keys/'+name+'.jwk')){const keys=await generateKeyPair('ES256',{extractable:true});const jwk={...await exportJWK(keys.privateKey),kid:name==='bank'?'bank-staff-1':'showcase-'+name};writeFileSync('runtime/keys/'+name+'.jwk',JSON.stringify(jwk),{mode:0o600});writeFileSync('runtime/keys/'+name+'-public.jwk',JSON.stringify({...await exportJWK(keys.publicKey),kid:jwk.kid}));}
+ // The demo Passport issuer's key. The bank holds none: the shared issuer signs for it.
+ if(!existsSync('runtime/keys/passport.jwk')){const keys=await generateKeyPair('ES256',{extractable:true});const jwk={...await exportJWK(keys.privateKey),kid:'showcase-passport'};writeFileSync('runtime/keys/passport.jwk',JSON.stringify(jwk),{mode:0o600});writeFileSync('runtime/keys/passport-public.jwk',JSON.stringify({...await exportJWK(keys.publicKey),kid:jwk.kid}));}
  const repository='-Dmaven.repo.local='+resolve(root,'.m2/repository');
  run('mvn',['-f',resolve(root,'oid4vp/pom.xml'),'clean','install','-DskipTests',repository]);
  run('mvn',['-f',resolve(root,'oid4vci/pom.xml'),'-pl','bank-onboarding,oid4vci-demo-issuer','-am','package','-DskipTests','-Dbank.build.directory='+resolve(dir,'runtime/bank-target'),repository]);

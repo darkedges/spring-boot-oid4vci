@@ -1,20 +1,13 @@
 package com.darkedges.bank;
 
-import com.darkedges.oid4vci.core.metadata.SdJwtVcCredentialConfiguration;
-import com.darkedges.oid4vci.issuer.PreAuthorizedCodeStore;
-import com.darkedges.oid4vci.issuer.SdJwtVcCredentialIssuanceService;
-import com.darkedges.oid4vp.core.dcql.CredentialFormat;
-import com.darkedges.oid4vp.core.dcql.CredentialQuery;
-import com.darkedges.oid4vp.core.dcql.SdJwtVcMeta;
-import com.darkedges.oid4vp.core.response.PresentationEntry;
-import com.darkedges.oid4vp.core.response.PresentationVerificationParams;
-import com.darkedges.oid4vp.sdjwt.KbJwtBuilder;
-import com.darkedges.oid4vp.sdjwt.SdJwtVerifier;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
 import com.nimbusds.jose.crypto.ECDSASigner;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
@@ -42,6 +35,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -55,8 +49,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
 
 /**
- * Staff sign-ins and applicants' passport checks carried out by the shared verifier (bank.credentials.verify-staff-via and
- * verify-passport-via=shared): the bank asks it, collects what it verified, and applies its own rules. Against a real PostgreSQL database (BANK_TEST_DATABASE_URL, skipped without it) and a stand-in
+ * Staff sign-ins and applicants' passport checks carried out by the shared verifier: the bank asks it, collects what it verified, and applies its own rules. Against a real PostgreSQL database (BANK_TEST_DATABASE_URL, skipped without it) and a stand-in
  * verifier whose result is what the verification library really produces for a presentation of the stored credential.
  */
 class SharedVerificationTest {
@@ -133,17 +126,12 @@ class SharedVerificationTest {
         });
         server.start();
 
-        Path passport = dir.resolve("passport.jwk");
-        Files.writeString(passport, new ECKeyGenerator(Curve.P_256).generate().toPublicJWK().toJSONString());
-        ECKey bankKey = new ECKeyGenerator(Curve.P_256).generate();
-        bank = new BankController(db, mock(PreAuthorizedCodeStore.class), bankKey, BASE, "https://passport.example", passport.toString(), "Bank");
         String origin = "http://127.0.0.1:" + server.getAddress().getPort();
         var http = HttpClient.newHttpClient();
-        bank.setSharedIssuer(new SharedIssuer(new SharedIssuer.Settings(ISSUER, URI.create(origin + "/token"), "bank", "secret",
-                BASE + "/api/issuer-hook/v1", List.of("BankStaffCredential"), true), http, Clock.systemUTC()));
-        bank.setSharedVerifier(new SharedVerifier(origin, http, new WorkerToken(URI.create(origin + "/token"), "bank", "secret", http, Clock.systemUTC())));
-        bank.setStaffVerification("shared");
-        bank.checkVerification();
+        var sharedIssuer = new SharedIssuer(new SharedIssuer.Settings(ISSUER, URI.create(origin + "/token"), "bank", "secret",
+                BASE + "/api/issuer-hook/v1", List.of("BankStaffCredential")), http, Clock.systemUTC());
+        bank = new BankController(db, BASE, PassportTrust.of(PASSPORT_ISSUER), "Bank", sharedIssuer,
+                new SharedVerifier(origin, http, new WorkerToken(URI.create(origin + "/token"), "bank", "secret", http, Clock.systemUTC())));
         journey = new JourneyApiController(db, bank, 60);
     }
 
@@ -161,53 +149,39 @@ class SharedVerificationTest {
     }
 
     private String credential(String issuer, String bankId, ECKey boundTo, Instant at) throws Exception {
-        var configuration = new SdJwtVcCredentialConfiguration(issuer + "/vct/BankStaffCredential", List.of(), Map.of(), List.of(), List.of(), Optional.empty());
-        return new SdJwtVcCredentialIssuanceService(issuerKey, List.of(), Duration.ofDays(1), Clock.fixed(at, java.time.ZoneOffset.UTC))
-                .issue(configuration, Map.of("staff_id", staff.toString(), "bank_id", bankId), boundTo.toPublicJWK(), issuer);
+        return signed(issuer, issuer + "/vct/BankStaffCredential", Map.of("staff_id", staff.toString(), "bank_id", bankId), boundTo, at) + "~";
     }
 
-    /** The verifier's result for a presentation of {@code credential}: its claims and holder key as the library verifies them. */
+    /** A credential of {@code issuer} bound to {@code boundTo}, valid for a day from {@code at}. */
+    private String signed(String issuer, String vct, Map<String, String> claims, ECKey boundTo, Instant at) throws Exception {
+        var set = new JWTClaimsSet.Builder().issuer(issuer).claim("vct", vct).issueTime(Date.from(at))
+                .expirationTime(Date.from(at.plus(Duration.ofDays(1)))).claim("cnf", Map.of("jwk", boundTo.toPublicJWK().toJSONObject()));
+        claims.forEach(set::claim);
+        var jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.ES256).keyID(issuerKey.getKeyID()).build(), set.build());
+        jwt.sign(new ECDSASigner(issuerKey));
+        return jwt.serialize();
+    }
+
+    /** The verifier's result for a presentation of {@code credential}: its claims and the holder key it proved. */
     private ObjectNode verified(String credential, String issuer) throws Exception {
-        String presented = credential + KbJwtBuilder.build(credential, "n", "aud", Instant.now(), JWSAlgorithm.ES256, new ECDSASigner(holderOf(credential))).serialize();
-        var query = CredentialQuery.builder("staff", CredentialFormat.DC_SD_JWT).meta(new SdJwtVcMeta(List.of(issuer + "/vct/BankStaffCredential"))).build();
-        var verified = new SdJwtVerifier().verify(new PresentationEntry.StringPresentation(presented), new PresentationVerificationParams(query, "n", "aud", "aud",
-                "https://v.example/response", Optional.empty(), (i, kid, chain) -> Optional.of(JSON.valueToTree(issuerKey.toPublicJWK().toJSONObject())), Clock.systemUTC()));
+        JsonNode claims = JSON.readTree(SignedJWT.parse(credential.split("~")[0]).getPayload().toString());
         ObjectNode node = JSON.createObjectNode().put("format", "dc+sd-jwt").put("issuer", issuer);
-        node.set("claims", verified.verifiedClaims());
-        node.set("holderKey", verified.holderKeyConfirmed().orElseThrow());
+        node.set("claims", claims);
+        node.set("holderKey", claims.path("cnf").path("jwk"));
         return node;
     }
 
-    private final Map<String, ECKey> holders = new java.util.HashMap<>();
-
-    private ECKey holderOf(String credential) throws Exception {
-        String bound = JSON.readTree(com.nimbusds.jwt.SignedJWT.parse(credential.split("~")[0]).getPayload().toString()).path("cnf").path("jwk").path("x").asText();
-        if (holder.getX().toString().equals(bound)) return holder;
-        return holders.get(bound);
-    }
-
-    /** An applicant's passport as the library verifies it: issued by the trusted issuer, with the proofing facts the bank requires. */
+    /** An applicant's passport as the verifier reports it: issued by the accepted issuer, with the proofing facts the bank requires. */
     private ObjectNode passport(Map<String, String> changes) throws Exception {
         Map<String, String> claims = new java.util.LinkedHashMap<>(Map.of("given_name", "Ada", "family_name", "King", "birth_date", "1990-01-01",
                 "expiry_date", LocalDate.now().plusYears(5).toString(), "assurance_level", "poc-demo", "proofed_at", Instant.now().toString(),
                 "evidence", "liveness=passed;face-match=passed;chip-signature=verified;csca-chain=verified;portrait-from-chip=verified"));
         claims.putAll(changes);
-        var configuration = new SdJwtVcCredentialConfiguration(PASSPORT_ISSUER + "/vct/PassportCredential", List.of(), Map.of(), List.of(), List.of(), Optional.empty());
-        String issued = new SdJwtVcCredentialIssuanceService(issuerKey, List.of(), Duration.ofDays(1), Clock.systemUTC())
-                .issue(configuration, claims, holder.toPublicJWK(), PASSPORT_ISSUER);
-        String presented = issued + KbJwtBuilder.build(issued, "n", "aud", Instant.now(), JWSAlgorithm.ES256, new ECDSASigner(holder)).serialize();
-        var query = CredentialQuery.builder("passport", CredentialFormat.DC_SD_JWT).meta(new SdJwtVcMeta(List.of(PASSPORT_ISSUER + "/vct/PassportCredential"))).build();
-        var verified = new SdJwtVerifier().verify(new PresentationEntry.StringPresentation(presented), new PresentationVerificationParams(query, "n", "aud", "aud",
-                "https://v.example/response", Optional.empty(), (i, kid, chain) -> Optional.of(JSON.valueToTree(issuerKey.toPublicJWK().toJSONObject())), Clock.systemUTC()));
-        ObjectNode node = JSON.createObjectNode().put("format", "dc+sd-jwt").put("issuer", PASSPORT_ISSUER);
-        node.set("claims", verified.verifiedClaims());
-        node.set("holderKey", verified.holderKeyConfirmed().orElseThrow());
-        return node;
+        return verified(signed(PASSPORT_ISSUER, PASSPORT_ISSUER + "/vct/PassportCredential", claims, holder, Instant.now()), PASSPORT_ISSUER);
     }
 
     /** A passport check started for a newly invited applicant, with the verifier's next result. */
     private BankController.NewPresentation passportCheck(UUID applicant, ObjectNode answer) {
-        bank.setPassportVerification("shared");
         queryId = "passport";
         result = answer;
         var started = bank.newPresentation(applicant, "authr");
@@ -265,7 +239,7 @@ class SharedVerificationTest {
         List<ObjectNode> unacceptable = new ArrayList<>();
         unacceptable.add(passport(Map.of("assurance_level", "self-asserted")));
         unacceptable.add(passport(Map.of("evidence", "liveness=failed;face-match=passed;chip-signature=verified;csca-chain=verified;portrait-from-chip=verified")));
-        unacceptable.add(passport(Map.of("expiry_date", LocalDate.now().minusDays(1).toString())));
+        unacceptable.add(passport(Map.of("expiry_date", LocalDate.now(java.time.ZoneOffset.UTC).minusDays(1).toString())));
         unacceptable.add(passport(Map.of("birth_date", "not a date")));
         unacceptable.add(passport(Map.of("family_name", " ")));
         ObjectNode stranger = passport(Map.of()).put("issuer", ISSUER); // trusted by the verifier, not for passports
@@ -332,7 +306,6 @@ class SharedVerificationTest {
     @Test
     void thePortalsPassportCheckEndsAtOnboarding() throws Exception {
         UUID applicant = hire("INVITED", null);
-        bank.setPassportVerification("shared");
         queryId = "passport";
         result = passport(Map.of());
         var session = new MockHttpSession();
@@ -341,15 +314,6 @@ class SharedVerificationTest {
         status = "verified";
         assertThat(bank.presentationStatus(started.id(), session)).contains("complete");
         assertThat(bank.result(started.id(), session, new org.springframework.mock.web.MockHttpServletRequest())).isEqualTo("redirect:/onboarding");
-    }
-
-    @Test
-    void passportVerificationHasItsOwnSwitch() {
-        bank.setStaffVerification("embedded");
-        bank.setPassportVerification("shared");
-        bank.checkVerification();
-        assertThat(start().requestUri()).startsWith(BASE + "/vp/request/");
-        assertThatThrownBy(() -> bank.setPassportVerification("on")).hasMessageContaining("verify-passport-via");
     }
 
     private BankController.NewPresentation start() {
@@ -365,15 +329,12 @@ class SharedVerificationTest {
     }
 
     @Test
-    void theVerifierCarriesOutTheRequestAndTheBankAnswersNeitherSideOfItself() throws Exception {
+    void theVerifierCarriesOutTheRequest() {
         var started = start();
         assertThat(started.walletUri()).isEqualTo("openid4vp://?client_id=x&request_uri=y");
         assertThat(started.requestUri()).isEqualTo("https://v.example/r/1");
         assertThat(row(started.id()).get("verifier_transaction_id")).isEqualTo("vt-1");
 
-        assertThatThrownBy(() -> bank.request(started.id())).hasMessageContaining("not answered here");
-        assertThatThrownBy(() -> bank.response(started.id(), started.id(), "{\"staff\":[\"x\"]}")).hasMessageContaining("not answered here");
-        assertThat(row(started.id()).get("complete")).isEqualTo(false);
     }
 
     @Test
@@ -429,7 +390,6 @@ class SharedVerificationTest {
     @Test
     void aCredentialBoundToAnotherKeyThanTheStoredOneIsSuperseded() throws Exception {
         ECKey other = new ECKeyGenerator(Curve.P_256).generate();
-        holders.put(other.getX().toString(), other);
         Instant at = Instant.now().minusSeconds(120);
         db.update("update bank_hire set issued_credential=? where id=?", credential(ISSUER, ISSUER, holder, at), staff);
         result = verified(credential(ISSUER, ISSUER, other, at), ISSUER);
@@ -500,32 +460,4 @@ class SharedVerificationTest {
         assertThat(row(started.id()).get("complete")).isEqualTo(true);
     }
 
-    @Test
-    void passportChecksAreStillTheBanksOwnAndSoIsStaffSignInWhenSwitchedBack() {
-        UUID applicant = hire("INVITED", null);
-        var passport = bank.newPresentation(applicant, "authr");
-        assertThat(passport.requestUri()).startsWith(BASE + "/vp/request/");
-        bank.setStaffVerification("embedded");
-        var staffSignIn = start();
-        assertThat(staffSignIn.requestUri()).startsWith(BASE + "/vp/request/");
-        assertThat(row(staffSignIn.id()).get("verifier_transaction_id")).isNull();
-        assertThat(calls).noneMatch(c -> c.contains("/tenant-api/"));
-    }
-
-    @Test
-    void aResultStartedBeforeSwitchingBackIsStillCollected() {
-        var started = start();
-        bank.setStaffVerification("embedded");
-        status = "verified";
-        assertThat(journey.presentation(started.id(), started.secret())).containsEntry("status", "complete");
-    }
-
-    @Test
-    void sharedVerificationNeedsTheVerifierAndASaneSetting() throws Exception {
-        Path passport = dir.resolve("passport.jwk");
-        var unconfigured = new BankController(db, mock(PreAuthorizedCodeStore.class), issuerKey, BASE, "https://passport.example", passport.toString(), "Bank");
-        unconfigured.setStaffVerification("shared");
-        assertThatThrownBy(unconfigured::checkVerification).hasMessageContaining("bank.credentials.verifier");
-        assertThatThrownBy(() -> unconfigured.setStaffVerification("both")).hasMessageContaining("shared or embedded");
-    }
 }

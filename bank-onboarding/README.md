@@ -1,6 +1,9 @@
 # Risk E Bank staff onboarding
 
-This module runs separately on port 8094 and reuses the OID4VCI issuer and OID4VP SD-JWT verifier libraries. HR access uses OIDC; staff access uses a holder-bound staff credential and a current database status check.
+This module runs separately on port 8094. It holds the bank's records and rules; the staff credential is issued by the bank's tenant of
+the shared credential issuer, and passport checks and staff sign-ins are carried out by its tenant of the shared verifier
+([design](docs/migration-to-shared-services.md)). HR access uses OIDC; staff access uses a holder-bound staff credential and a current
+database status check.
 
 ## Start with Make
 
@@ -11,13 +14,14 @@ make start
 ```
 
 The portal and its database run in Docker, so Java and Maven are not needed to run it. The image is built from this
-repository and the sibling `oid4vp` repository (set `BANK_OID4VP_DIR` if it is elsewhere). The portal restarts after a crash
-or a reboot. After pulling new code, run `make start` again to rebuild it. `make logs` follows its log, `make status` shows the
-containers and `make stop` stops them, keeping the data.
+repository. The portal restarts after a crash or a reboot. After pulling new code, run `make start` again to rebuild it.
+`make logs` follows its log, `make status` shows the containers and `make stop` stops them, keeping the data.
 
-`make start` reads the applied Terraform `bank_environment` output, prepares missing keys, then builds and starts the portal and PostgreSQL and waits for both to be healthy. For the OIDC secret it first uses `BANK_OIDC_CLIENT_SECRET` from your shell, then the applied client secret from Terraform state, then Terraform evaluation of `client_secret` (including `terraform.tfvars`, auto-loaded tfvars and `TF_VAR_client_secret`). It reads state through `terraform state pull`, supporting the configured backend. Terraform evaluates configuration rather than the helper parsing HCL. `BANK_DATABASE_PASSWORD` is reused from your shell. Any remaining missing secrets are prompted for securely. Enter the existing applied OIDC secret and reuse the database's original password. The helper captures the secret without printing it or writing another secret file. OIDC prompts repeat only if no usable Terraform or environment secret is available; database prompts repeat unless your shell supplies its password. A configured secret that differs from the applied state is not used until applied, unless you explicitly override `BANK_OIDC_CLIENT_SECRET`. The settings are given to the container when it is created, so anyone who can administer Docker on this machine can read them (`docker inspect`). The two key files are mounted read-only.
+The shared services settings (`BANK_CREDENTIALS_*`, see [Configuration](#configuration)) have to be in `.env` first.
 
-The container gets one trusted passport issuer (`PASSPORT_ISSUER`). To trust several (see Configuration), add their `BANK_PASSPORT_ISSUERS_*` variables and key mounts in your own Compose override.
+`make start` reads the applied Terraform `bank_environment` output, then builds and starts the portal and PostgreSQL and waits for both to be healthy. For the OIDC secret it first uses `BANK_OIDC_CLIENT_SECRET` from your shell, then the applied client secret from Terraform state, then Terraform evaluation of `client_secret` (including `terraform.tfvars`, auto-loaded tfvars and `TF_VAR_client_secret`). It reads state through `terraform state pull`, supporting the configured backend. Terraform evaluates configuration rather than the helper parsing HCL. `BANK_DATABASE_PASSWORD` is reused from your shell. Any remaining missing secrets are prompted for securely. Enter the existing applied OIDC secret and reuse the database's original password. The helper captures the secret without printing it or writing another secret file. OIDC prompts repeat only if no usable Terraform or environment secret is available; database prompts repeat unless your shell supplies its password. A configured secret that differs from the applied state is not used until applied, unless you explicitly override `BANK_OIDC_CLIENT_SECRET`. The settings are given to the container when it is created, so anyone who can administer Docker on this machine can read them (`docker inspect`).
+
+The container gets one accepted passport issuer (`PASSPORT_ISSUER`). To accept several (see Configuration), add their `BANK_PASSPORT_ISSUERS_*` variables in your own Compose override.
 
 For an explicit localhost-only USB demonstration, in a second terminal in the same directory:
 
@@ -32,21 +36,16 @@ Other targets:
 | Target              | Action                                                                                                 |
 | ------------------- | ------------------------------------------------------------------------------------------------------ |
 | `make help`         | List commands.                                                                                         |
-| `make setup`        | Create missing bank signing key and pin missing passport issuer key.                                   |
-| `make keys`         | Create the bank signing key only if absent.                                                            |
-| `make passport-key` | Fetch and pin one public ES256/P-256 signing key from the configured issuer's `/jwks`, only if absent. |
 | `make db-up`        | Start PostgreSQL and wait for readiness.                                                               |
 | `make db-down`      | Stop PostgreSQL, retaining the data volume.                                                            |
 | `make stop`         | Stop the portal and PostgreSQL, retaining the data volume.                                             |
 | `make logs`         | Follow the portal's log.                                                                               |
 | `make status`       | Show the containers.                                                                                   |
 | `make run`          | Development: run the packaged JAR on this machine against an already running database.                 |
-| `make build`        | Install sibling OID4VP dependencies and package the bank reactor with tests.                           |
-| `make test`         | Install sibling dependencies and run bank/reactor tests.                                               |
+| `make build`        | Package the bank with tests.                           |
+| `make test`         | Run the bank tests.                                                                                    |
 
-Existing signing and passport trust keys are retained. The default key directory is `%LOCALAPPDATA%/ExampleBank`. For first-time passport key pinning, use your trusted issuer's URL (`PASSPORT_ISSUER`, default `https://issuer.zkp.au`). If the issuer publishes more than one eligible key, set `PASSPORT_KEY_ID` to the intended signing key ID; the helper refuses to pick arbitrarily. You can also install an independently verified public JWK manually at `PASSPORT_PUBLIC_JWK_FILE` before running setup.
-
-Optional environment overrides: `BANK_JAVA` (Java executable), `BANK_MVN`, `BANK_MAVEN_REPO`, `BANK_ADB`, `BANK_SECRET_DIR`, `BANK_PRIVATE_JWK_FILE`, `PASSPORT_PUBLIC_JWK_FILE`, `BANK_TERRAFORM_DIR`, and `BANK_JAR`. ADB is found via PATH, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or the usual local Android SDK directory. Override the PowerShell command with `make PWSH=pwsh.exe help` if needed. Build selects the same JDK for Maven and the portal.
+Optional environment overrides: `BANK_JAVA` (Java executable), `BANK_MVN`, `BANK_MAVEN_REPO`, `BANK_ADB`, `BANK_TERRAFORM_DIR`, and `BANK_JAR`. ADB is found via PATH, `ANDROID_HOME`, `ANDROID_SDK_ROOT`, or the usual local Android SDK directory. Override the PowerShell command with `make PWSH=pwsh.exe help` if needed. Build selects the same JDK for Maven and the portal.
 
 `make run` needs JDK 21+ (`JAVA_HOME`) and a packaged JAR: use `make build` if it is missing or sources have changed. `make start` rebuilds the image but does not apply Terraform or redeploy the mobile apps. Settings loaded inside Make apply to that process and its children; they do not modify the calling shell.
 
@@ -81,38 +80,40 @@ The canonical bank origin is now **https://hr.bank.darkedges.com**. The app stil
 2. In your existing Cloudflare Tunnel, add the published hostname `hr.bank.darkedges.com` and route all paths to the bank service. Use `http://localhost:8094` if cloudflared runs on this Windows host. For a Docker-hosted connector, use `http://host.docker.internal:8094`. For the existing Kubernetes connector, use the Windows host's reachable LAN address, for example `http://10.0.0.35:8094` on the inspected machine, and verify reachability from that connector. Do not use the connector container/pod's own localhost for a service running on Windows.
 3. Allow Cloudflare to create the tunnel DNS route for this hostname. This project does not contain Cloudflare account credentials and has not applied tunnel/DNS changes. See [Cloudflare published application routing](https://developers.cloudflare.com/tunnel/concepts/routing/).
 4. Run `make start`. If a portal is still running directly on the machine, stop it first.
-5. Open `https://hr.bank.darkedges.com/hr` and sign in again. Invitations, wallet request URLs, issuer metadata, and new staff credentials use the public origin. USB forwarding is unnecessary for this public-host flow.
+5. Open `https://hr.bank.darkedges.com/hr` and sign in again. Invitations and the issuer's calls to the bank use the public origin. USB forwarding is unnecessary for this public-host flow.
 
-The tunnel must preserve the public Host and HTTPS forwarding information. Keep direct access to the HTTP origin private so forwarding headers come from your trusted proxy. Native wallet calls to `/vp/**`, `/.well-known/**`, `/token`, `/nonce`, `/credential`, `/jwks`, and `/vct/**` must reach the bank service without an interactive Cloudflare Access or browser challenge screen. Set `BANK_TOKEN_DEBUG_ENABLED=false` when token inspection is no longer needed.
-
-Any credentials previously issued under a localhost issuer retain that original issuer and do not become public-host credentials merely by changing configuration. Test with a fresh onboarding run when moving the demo to its new canonical origin.
+The tunnel must preserve the public Host and HTTPS forwarding information. Keep direct access to the HTTP origin private so forwarding headers come from your trusted proxy. The shared issuer's calls to `/api/issuer-hook/**` and Authr's to `/api/journey/**` must reach the bank service without an interactive Cloudflare Access or browser challenge screen. Set `BANK_TOKEN_DEBUG_ENABLED=false` when token inspection is no longer needed.
 
 For intentional local-only development, set Terraform's `bank_base_url` to `http://localhost:8094` and apply that callback configuration, then start with `BANK_COOKIE_SECURE=false`. Public hosting uses the default `true` value. Do not alternate origins within one onboarding session.
 
 ## Configuration
 
-Use Java 21+ and Maven. Build and install the sibling `oid4vp` reactor before building this module. Create PostgreSQL with `docker compose up -d` in this directory after setting `BANK_DATABASE_PASSWORD`. The initial schema is idempotent and applied at startup; keep database backups private.
+Use Java 21+ and Maven. Create PostgreSQL with `docker compose up -d` in this directory after setting `BANK_DATABASE_PASSWORD`. The initial schema is idempotent and applied at startup; keep database backups private.
 
-Required environment variables:
+Required environment variables (the bank does not start without the shared services settings):
 
 - `BANK_DATABASE_PASSWORD` (and optionally `BANK_DATABASE_URL`, `BANK_DATABASE_USER`).
 - `BANK_OIDC_CLIENT_ID`, `BANK_OIDC_CLIENT_SECRET`.
-- `BANK_PRIVATE_JWK_FILE`: path to a persistent private P-256 JWK. Generate one using `java tools/GenerateBankKey.java <path outside the repository>`. Restrict file access to the service account.
-- `PASSPORT_PUBLIC_JWK_FILE`: path to a trusted passport issuer public P-256 JWK obtained independently from its operator. Do not trust a key delivered inside an applicant credential. The issuer's `/jwks` publishes its public keys; select the intended signing key and save that single JWK object.
-- `ISSUER_STORE_ENCRYPTION_KEY`: base64 of 32 random bytes, kept secret. The bank's issuer keeps its pre-authorized codes, offers, nonces and the claims behind access tokens in the bank's PostgreSQL, encrypted with this key, so a staff offer survives a restart. Losing the key loses only what is in flight. Set `BANK_ISSUER_STORE_TYPE=memory` to keep them in memory instead.
+- `BANK_CREDENTIALS_ISSUER`: the bank's tenant of the shared credential issuer.
+- `BANK_CREDENTIALS_VERIFIER`: the bank's tenant of the shared verifier, such as `https://bank.verifier.zkp.au`.
+- `BANK_CREDENTIALS_TOKEN_URL`, `BANK_CREDENTIALS_CLIENT_ID`, `BANK_CREDENTIALS_CLIENT_SECRET`: the dedicated AuthStack worker the bank calls both with. The values come from the authstack repo's `terraform/risk-e-bank` outputs (`credential_services_env`, `credentialServicesClientSecret`).
 
-Defaults: bank name `Risk E Bank`, bank URL `https://hr.bank.darkedges.com`, passport issuer `https://issuer.zkp.au`. Set `BANK_NAME`, `BANK_BASE_URL`, and `PASSPORT_ISSUER` as needed. Use one canonical bank origin consistently. The bank issuer must not be exposed under additional hostnames: it issues only as `BANK_BASE_URL`, and refuses to issue as any other identifier or tenant.
+Defaults: bank name `Risk E Bank`, bank URL `https://hr.bank.darkedges.com`, passport issuer `https://issuer.zkp.au`. Set `BANK_NAME`, `BANK_BASE_URL`, and `PASSPORT_ISSUER` as needed. Use one canonical bank origin consistently: it is the address the shared issuer's hook token must name.
 
-**Several passport issuers.** The platform issuer is multi-tenant, so a passport can come from `https://issuer.zkp.au`, a tenant such as `https://issuer.zkp.au/t/bank`, or a customer's own domain. To trust more than one, list them, each with its own pinned public key. The list replaces `PASSPORT_ISSUER` and `PASSPORT_PUBLIC_JWK_FILE`:
+**Passport trust.** Two lists have to agree:
+- **The verifier tenant's `trustedIssuers`** holds each passport issuer's signing key, pinned (`passport_issuer_jwks` in the authstack repo's `terraform/risk-e-bank`, pasted into the console). The verifier checks signatures against it. Obtain a key from its issuer's operator, never from a credential; after a key rotation, add the new key before the old one is removed.
+- **The bank's list** says which issuers may vouch for a passport. A result is accepted only when its issuer is listed and its type is that issuer's (`<issuer>/vct/PassportCredential`).
+
+To accept several issuers, for example tenants of the multi-tenant platform issuer, list them. The list replaces `PASSPORT_ISSUER`:
 
 ```
-BANK_PASSPORT_ISSUERS_0_ISSUER=https://issuer.zkp.au           BANK_PASSPORT_ISSUERS_0_KEY_FILE=/keys/zkp-passport.jwk
-BANK_PASSPORT_ISSUERS_1_ISSUER=https://issuer.zkp.au/t/bank    BANK_PASSPORT_ISSUERS_1_KEY_FILE=/keys/bank-tenant-passport.jwk
+BANK_PASSPORT_ISSUERS_0_ISSUER=https://issuer.zkp.au
+BANK_PASSPORT_ISSUERS_1_ISSUER=https://issuer.zkp.au/t/bank
 ```
 
-- **The request:** the bank asks for a passport from any of the listed issuers.
-- **The check:** a passport is accepted only when its issuer is listed, it verifies against that issuer's own key, and its type is that issuer's (`<issuer>/vct/PassportCredential`).
-- **A tenant's key** is listed on the console's Credential Issuance page, and at the tenant's `/jwks`. Obtain it the same independent way. After a key rotation, add the new key before the old one is removed.
+Add each to the verifier's `passport` registration and `trustedIssuers` too.
+
+**Upgrading a bank that issued and verified for itself:** its signing key, `ISSUER_STORE_ENCRYPTION_KEY`, the pinned passport key file and the `BANK_*_VIA` switches are no longer read. Staff credentials it issued itself are refused; HR starts reactivation for anyone still holding one. The `oid4vci_issuer_entry` table is left in the database and can be dropped.
 
 ## HR provider setup
 
@@ -125,16 +126,16 @@ Register a confidential authorization-code client. Allow `<BANK_BASE_URL>/login/
 
 ## Run and demonstrate
 
-1. In `oid4vp`: `mvn install -DskipTests`. In `oid4vci`: `mvn -pl bank-onboarding -am package`.
+1. In `oid4vci`: `mvn -pl bank-onboarding -am package`.
 2. Run `java -jar bank-onboarding/target/bank-onboarding-0.1.0-SNAPSHOT.jar` with the configuration above.
 3. Open `/hr`, sign in as an HR administrator, enter the expected hire details, and copy the invitation link.
 4. Open the invitation in a browser and keep that browser session. Obtain a PassportCredential in the Android wallet using its proofing option, with the real proofing app installed and its backend callback configured.
-5. Choose Present passport credential. Open the wallet link or paste the request URL into the wallet. Approve disclosure, then return to the browser and choose Continue.
+5. Choose Present passport credential. Open the wallet link or paste the request URL into the wallet. Approve disclosure, then return to the browser, which continues once the bank has collected the result.
 6. HR compares the expected and passport identity against recruitment records. Every approval is manual; differences require an explanation. Approve the hire.
-7. Refresh onboarding, collect the offer, and open the wallet link (or paste its JSON into the wallet). The wallet reuses the proven passport holder key. A different wallet cannot collect the staff credential. Expired offers can be regenerated. Delivery retries return the original credential.
+7. Refresh onboarding, collect the offer, and open the wallet link (or paste its JSON into the wallet). The shared issuer asks the bank before it signs. The wallet reuses the proven passport holder key; a different wallet cannot collect the staff credential. Expired offers can be regenerated.
 8. On the bank home page choose staff sign-in, paste the new presentation request URL into the wallet, present the staff credential, and return to the browser. HR deactivation blocks subsequent portal access, including existing sessions.
 
-A physical phone cannot access the host through its own localhost. For a USB demonstration use `adb reverse tcp:8094 tcp:8094`, or configure a phone-reachable LAN origin consistently for both browser and wallet. If Android denies cleartext HTTP, use the project's development network configuration or a trusted HTTPS endpoint. Public hosting requires HTTPS and secure session cookies.
+The shared services have to reach the bank (its issuance hook), and the wallet has to reach them, so a full run needs the public address or the [isolated demonstration](demo/README.md).
 
 ### Signed-in user receives HTTP 403 on HR pages
 
@@ -187,9 +188,9 @@ Repeated submissions return to the existing followup instead of creating duplica
 
 Invitation tokens are hashed, expire after seven days, and are replaced on reissue. Presentation transactions expire after ten minutes and are bound to the initiating browser. PostgreSQL persists hire state, verified name/birth date, holder public key, decisions, timestamps, audit events, and the issued staff credential. It stores no passport images, passport number, or face templates. Restrict database access accordingly.
 
-Offers and access-token claim state remain short-lived in-memory library stores. After restart, request a fresh offer; HR approval survives. Staff credentials last 30 days. Renewal and wallet-key recovery are not implemented; do not delete the original holder key.
+Offers last ten minutes and are held by the shared issuer; HR approval is the bank's and survives. Staff credentials last as long as the shared issuer gives them (30 days). Renewal and wallet-key recovery are not implemented; do not delete the original holder key.
 
-Proofing is still a PoC. This integration does not establish an independently measured biometric false-match rate or add presentation-attack detection. The bank trusts only its pinned passport issuer key and its own staff signing key. Configure key rotation deliberately; there is no automatic trust of embedded x5c certificates.
+Proofing is still a PoC. This integration does not establish an independently measured biometric false-match rate or add presentation-attack detection. The shared verifier trusts the keys in the bank tenant's settings, and the bank accepts a passport only from the issuers it lists and a staff credential only from its own issuer tenant.
 
 ## Journey API for Authr
 
@@ -203,12 +204,11 @@ makes it, and Authr is never trusted to say that something was approved or prese
 | `GET /applicants/{ref}` | `stage`: `present`, `in_review`, `collect`, `active` or `closed` (a newer attempt also closes the old one). |
 | `POST /applicants/{ref}/presentations` | Starts a Passport presentation, only while INVITED (409 `wrong_stage`). Returns `presentationId`, `walletUri`, `expiresAt` and a `completionSecret`. |
 | `POST /staff-sign-in/presentations` | Starts a staff-credential presentation (rate-limited per client: 429 `rate_limited`). |
-| `GET /presentations/{id}` + `X-Completion-Secret` | `pending`, `complete` or `expired`, as `/vp/status`. Another journey's presentation, or a portal one, is 404. |
+| `GET /presentations/{id}` + `X-Completion-Secret` | `pending`, `complete`, `refused` (with `refusedReason`) or `expired`, as `/vp/status`. Another journey's presentation, or a portal one, is 404. |
 | `POST /presentations/{id}/consume` + `X-Completion-Secret` | Takes the result once (409 `already_consumed`). Staff: re-checks that the staff member is still active (409 `staff_inactive`) and returns `staffSubject`. |
 | `POST /applicants/{ref}/credential-offers` | The staff credential offer, only when APPROVED or ACTIVE and not superseded (409 `wrong_stage`). |
 
-The wallet side does not change: it still fetches `/vp/request/{id}` and posts to `/vp/response/{id}`, where every check (issuer, type,
-signature, holder binding, nonce, audience, expiry, replay, fresh proofing, evidence) is made.
+The wallet talks to the shared verifier, which checks the signature, holder binding, nonce, audience and replay. When the status is asked for, the bank collects the result once and applies its own rules: issuer and type, expiry, fresh proofing, evidence, and for staff that the credential is the current one of an active member.
 
 Callers need an AuthStack client-credentials token from `BANK_JOURNEY_ISSUER`, with audience `BANK_JOURNEY_AUDIENCE` (default
 `bank-journey`), scope `BANK_JOURNEY_SCOPE` (default `bank.journey`), from a client in `BANK_JOURNEY_CLIENTS`. With no issuer the API is
@@ -224,16 +224,15 @@ Likewise, `/staff/login` answers 404 while staff sign in through AuthStack. Swit
 
 The startup schema adds `bank_applicant_ref`, and `channel` and `consumed_at` columns. Presentations and applicant references now take
 their expiry from the database's clock, which is also what checks it. The portal's own `Present` action now also refuses a hire that is
-no longer awaiting identity, and a presentation that fails verification answers 400 rather than a server error.
+no longer awaiting identity.
 
 ## Staff sign-in through AuthStack
 
 With `SPRING_PROFILES_ACTIVE=authstack-staff`, the home page's **Sign in with staff wallet** goes through AuthStack. It replaces the bank
-page's own wallet sign-in, which comes back when the profile is off. The isolated showcase therefore keeps its recorded flow. The steps
-are:
+page's own wallet sign-in, which comes back when the profile is off. The isolated showcase uses the bank page's sign-in. The steps are:
 
 1. The browser goes to Authr's hosted sign-on page, which runs the `bank-staff-signin` flow.
-2. The wallet presents the staff credential to this bank's `/vp/response`. Every check is unchanged.
+2. The wallet presents the staff credential to the bank's tenant of the shared verifier.
 3. The flow takes the result through the Journey API, which checks again that the staff member is still active.
 4. AuthStack issues an authorization code for the identity `staff-<staff id>@<BANK_STAFF_EMAIL_DOMAIN>`.
 5. The bank exchanges the code with its client secret. It reads the staff id back from the ID token's email and checks the staff member
@@ -377,8 +376,8 @@ in the mobile wallet. This is local bank logout; PingFederate SSO is not termina
 
 Every Make target automatically reads `bank-onboarding/.env`. Run `make env` to
 create it from `.env.example` if absent; existing files are never overwritten.
-The template lists bank branding, SMTP, database, OIDC, keys, Java, build, and
-network settings. Edit `.env` once, then run `make start` without setting shell
+The template lists bank branding, SMTP, database, OIDC, shared services, Java,
+build, and network settings. Edit `.env` once, then run `make start` without setting shell
 variables each time.
 
 Existing nonempty shell variables override `.env`; clear an old override with
@@ -435,11 +434,9 @@ approve it while REVIEW, or collect its credential while APPROVED.
 
 ### Superseded staff credentials
 
-Staff sign-in must present the issuer JWT of the canonical issued credential saved
-on the active hire. A trusted signature alone is insufficient. Access and issuance
-also reject attempts with a linked followup, so an old copy cannot restore access
-after reactivation has superseded its record. No data migration is required;
-restart the rebuilt bank to apply these checks.
+Staff sign-in must present the credential recorded for the active hire: the same issuer, issue and expiry times and holder key. A
+trusted signature alone is insufficient. Access and issuance also reject attempts with a linked followup, so an old copy cannot restore
+access after reactivation has superseded its record.
 
 ### Isolated narrated demonstration
 

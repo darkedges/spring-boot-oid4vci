@@ -22,13 +22,13 @@ import java.util.UUID;
 /**
  * The bank's say when the shared issuer issues a staff credential (its issuance hook; bank-onboarding/docs/migration-to-shared-services.md,
  * 1.2). The issuer asks {@code authorize} just before it signs, and tells {@code issued} just after. Every call is checked to come from
- * the bank's own tenant of the issuer ({@link SharedIssuer#verifyHookCall}). The rules are the bank's, as when it was the issuer itself:
+ * the bank's own tenant of the issuer ({@link SharedIssuer#verifyHookCall}). The rules are the bank's:
  * <ul>
  *   <li>the hire exists, is APPROVED or ACTIVE, and no newer attempt has replaced it;</li>
  *   <li>the wallet proves the key its passport presentation proved;</li>
  *   <li>a format is issued once per hire.</li>
  * </ul>
- * {@code issued} records the credential (per format), and then, as before, the hire becomes ACTIVE, the audit says ISSUED, and the
+ * {@code issued} records the credential (per format), and then the hire becomes ACTIVE, the audit says ISSUED, and the
  * AuthStack directory hears of it. {@code notified} says what a wallet reported: a staff credential deleted from the wallet is
  * recorded, audited and shown to HR. It revokes nothing; the hire's status is HR's to change.
  */
@@ -38,10 +38,10 @@ public class IssuerHookController {
 
     private static final ObjectMapper JSON = new ObjectMapper();
     private final JdbcTemplate db;
-    private final ObjectProvider<SharedIssuer> shared;
+    private final SharedIssuer shared;
     private final ObjectProvider<DirectoryOutbox> directory;
 
-    public IssuerHookController(JdbcTemplate db, ObjectProvider<SharedIssuer> shared, ObjectProvider<DirectoryOutbox> directory) {
+    public IssuerHookController(JdbcTemplate db, SharedIssuer shared, ObjectProvider<DirectoryOutbox> directory) {
         this.db = db;
         this.shared = shared;
         this.directory = directory;
@@ -77,7 +77,7 @@ public class IssuerHookController {
         int recorded = db.update("insert into bank_issued_credential(hire_id, format, credential_configuration_id, credential) values (?,?,?,?) on conflict do nothing",
                 call.hire(), call.format(), call.configurationId(), call.credential());
         if (recorded == 1) {
-            // The SD-JWT is the one the bank checks staff sign-ins against (superseded or not), as it was when the bank issued it itself.
+            // The SD-JWT is the one the bank checks staff sign-ins against (superseded or not).
             if ("dc+sd-jwt".equals(call.format())) {
                 db.update("update bank_hire set status='ACTIVE', issued_credential=? where id=? and status in ('APPROVED','ACTIVE')", call.credential(), call.hire());
             } else {
@@ -129,10 +129,8 @@ public class IssuerHookController {
     }
 
     private Call checked(String authorization, String rawBody, String path) {
-        SharedIssuer issuer = shared.getIfAvailable();
-        if (issuer == null) throw new Refusal(HttpStatus.NOT_FOUND, "not_found");
         try {
-            issuer.verifyHookCall(authorization, rawBody, path);
+            shared.verifyHookCall(authorization, rawBody, path);
         } catch (SharedIssuer.HookCallRejected e) {
             throw new Refusal(HttpStatus.UNAUTHORIZED, "invalid_token");
         }

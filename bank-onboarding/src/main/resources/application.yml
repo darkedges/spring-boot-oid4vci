@@ -50,31 +50,24 @@ bank:
   token-debug-enabled: ${BANK_TOKEN_DEBUG_ENABLED:false}
   name: ${BANK_NAME:Risk E Bank}
   base-url: ${BANK_BASE_URL:https://hr.bank.darkedges.com}
-  # The passport issuers the bank trusts, each with its public key pinned (PassportTrust). One issuer:
+  # The passport issuers the bank accepts (PassportTrust). The shared verifier checks their signatures, against the keys listed in the
+  # bank tenant's trustedIssuers there. One issuer:
   passport-issuer: ${PASSPORT_ISSUER:https://issuer.zkp.au}
-  passport-key-file: ${PASSPORT_PUBLIC_JWK_FILE}
-  # Several (for example tenants of the platform issuer); when set, they replace the two lines above:
-  #   BANK_PASSPORT_ISSUERS_0_ISSUER=https://issuer.zkp.au   BANK_PASSPORT_ISSUERS_0_KEY_FILE=/keys/zkp.jwk
-  #   BANK_PASSPORT_ISSUERS_1_ISSUER=https://issuer.zkp.au/t/bank   BANK_PASSPORT_ISSUERS_1_KEY_FILE=/keys/bank-tenant.jwk
-  signing-key-file: ${BANK_PRIVATE_JWK_FILE}
-  # The bank as a tenant of the platform's shared credential issuer (docs/migration-to-shared-services.md). With an issuer set, staff
-  # sign-in also trusts staff credentials it issued; with issue-via=shared, new staff offers come from it (and its issuance hook,
-  # /api/issuer-hook/v1, enforces the bank's rules). Outputs of terraform/risk-e-bank in AuthStack: credential_services_env.
+  # Several (for example tenants of the platform issuer); when set, they replace the line above:
+  #   BANK_PASSPORT_ISSUERS_0_ISSUER=https://issuer.zkp.au   BANK_PASSPORT_ISSUERS_1_ISSUER=https://issuer.zkp.au/t/bank
+  # The bank as a tenant of the platform's shared credential issuer and verifier (docs/migration-to-shared-services.md): the issuer
+  # issues the staff credential after asking the bank (/api/issuer-hook/v1), and the verifier carries out passport checks and staff
+  # sign-ins, whose results the bank collects. All but offer-configurations are required. Outputs of terraform/risk-e-bank in
+  # AuthStack: credential_services_env.
   credentials:
     issuer: ${BANK_CREDENTIALS_ISSUER:}
-    issue-via: ${BANK_ISSUE_VIA:embedded}
     token-url: ${BANK_CREDENTIALS_TOKEN_URL:}
     client-id: ${BANK_CREDENTIALS_CLIENT_ID:}
     client-secret: ${BANK_CREDENTIALS_CLIENT_SECRET:}
     # The mobile wallet collects SD-JWT VC only for now (oid4vci-wallet#3); add BankStaffCredentialMdoc once it collects mdocs.
     offer-configurations: ${BANK_CREDENTIALS_OFFER_CONFIGURATIONS:BankStaffCredential}
-    # The bank's tenant of the shared verifier (https://bank.verifier.zkp.au), called with the same worker. With verify-staff-via=shared,
-    # new staff sign-ins are presented to it and the bank collects what it verified (default embedded: the bank verifies them itself).
+    # The bank's tenant of the shared verifier (https://bank.verifier.zkp.au).
     verifier: ${BANK_CREDENTIALS_VERIFIER:}
-    verify-staff-via: ${BANK_VERIFY_STAFF_VIA:embedded}
-    # The same for applicants' passport checks. The verifier then decides which passport issuers' keys are genuine, from the tenant's
-    # trustedIssuers; the bank still accepts only the issuers it lists (passport-issuer(s) above).
-    verify-passport-via: ${BANK_VERIFY_PASSPORT_VIA:embedded}
   # Where invitation links send applicants: this portal (portal) or the Authr applicant journey (authr, at applicant-entry-url).
   applicant-entry: ${BANK_APPLICANT_ENTRY:portal}
   applicant-entry-url: ${BANK_APPLICANT_ENTRY_URL:}
@@ -95,15 +88,3 @@ bank:
     scope: ${BANK_JOURNEY_SCOPE:bank.journey}
     clients: ${BANK_JOURNEY_CLIENTS:}
     staff-sign-in-per-minute: ${BANK_JOURNEY_STAFF_SIGN_IN_PER_MINUTE:60}
-oid4vci:
-  issuer:
-    # What the issuer holds between requests (pre-authorized codes, offers, nonces, the claims behind access tokens) is kept in the
-    # bank's PostgreSQL, encrypted, so it survives a restart. ISSUER_STORE_ENCRYPTION_KEY: base64 of 32 random bytes, kept secret.
-    # BANK_ISSUER_STORE_TYPE=memory keeps them in memory instead, as before.
-    store:
-      type: ${BANK_ISSUER_STORE_TYPE:jdbc}
-      encryption-key: ${ISSUER_STORE_ENCRYPTION_KEY:}
-    credential-configurations-supported: >
-      {"BankStaffCredential":{"format":"dc+sd-jwt","vct":"/vct/BankStaffCredential","scope":"BankStaffCredential",
-      "claims":[{"path":["staff_id"]},{"path":["bank_id"]},{"path":["given_name"]},{"path":["family_name"]},{"path":["department"]}],
-      "proof_types_supported":{"jwt":{"proof_signing_alg_values_supported":["ES256"]}},"cryptographic_binding_methods_supported":["jwk"]}}

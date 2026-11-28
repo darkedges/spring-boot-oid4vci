@@ -1,9 +1,5 @@
 package com.darkedges.bank;
 
-import com.darkedges.oid4vci.issuer.*;
-import com.darkedges.oid4vp.core.dcql.*;
-import com.darkedges.oid4vp.core.response.*;
-import com.darkedges.oid4vp.sdjwt.SdJwtVerifier;
 import com.fasterxml.jackson.databind.*;
 import com.nimbusds.jose.jwk.ECKey;
 import jakarta.servlet.http.HttpSession;
@@ -15,7 +11,6 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
-import java.nio.file.*;
 import java.security.*;
 import java.time.*;
 import java.util.*;
@@ -50,53 +45,16 @@ public class BankController {
         if (invitationEmail != null) invitationEmail.deliver(email, link, model);
     }
     private final JdbcTemplate db;
-    private final PreAuthorizedCodeStore codes;
     private final String base, name;
     private final PassportTrust passports;
-    /** The bank's tenant of the shared credential issuer, when configured (bank.credentials.issuer). */
-    private SharedIssuer shared;
-    /** The bank's tenant of the shared verifier, when configured; presentations start there with bank.credentials.verify-...-via=shared. */
-    private SharedVerifier verifier;
-    private boolean staffViaShared, passportViaShared;
+    /** The bank's tenant of the shared credential issuer: it issues the staff credential, asking the bank's hook first. */
+    private final SharedIssuer shared;
+    /** The bank's tenant of the shared verifier: it carries out passport checks and staff sign-ins, and the bank collects the results. */
+    private final SharedVerifier verifier;
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(BankController.class);
-    @org.springframework.beans.factory.annotation.Autowired(required=false)
-    void setSharedVerifier(SharedVerifier verifier) { this.verifier=verifier; }
-    /** Where new staff sign-ins are verified: here ({@code embedded}) or by the shared verifier ({@code shared}). */
-    @org.springframework.beans.factory.annotation.Autowired
-    void setStaffVerification(@Value("${bank.credentials.verify-staff-via:embedded}") String via) {
-        this.staffViaShared=shared("verify-staff-via",via);
-    }
-    /** The same for applicants' passport checks. */
-    @org.springframework.beans.factory.annotation.Autowired
-    void setPassportVerification(@Value("${bank.credentials.verify-passport-via:embedded}") String via) {
-        this.passportViaShared=shared("verify-passport-via",via);
-    }
-    private static boolean shared(String setting, String via) {
-        boolean wanted="shared".equalsIgnoreCase(via.trim());
-        if (!wanted && !"embedded".equalsIgnoreCase(via.trim())) throw new IllegalArgumentException("bank.credentials."+setting+" is shared or embedded");
-        return wanted;
-    }
-    /** Refuses to run with shared verification asked for but not configured. */
-    @jakarta.annotation.PostConstruct
-    void checkVerification() {
-        if (staffViaShared && (verifier==null || shared==null)) {
-            throw new IllegalStateException("bank.credentials.verify-staff-via=shared needs bank.credentials.issuer and bank.credentials.verifier");
-        }
-        if (passportViaShared && verifier==null) {
-            throw new IllegalStateException("bank.credentials.verify-passport-via=shared needs bank.credentials.verifier");
-        }
-    }
-    @org.springframework.beans.factory.annotation.Autowired(required = false)
-    void setSharedIssuer(SharedIssuer shared) { this.shared = shared; }
-    private final ECKey bankKey;
-    @org.springframework.beans.factory.annotation.Autowired
-    public BankController(JdbcTemplate db, PreAuthorizedCodeStore codes, ECKey bankKey,
-        @Value("${bank.base-url}") String base, PassportTrust passports, @Value("${bank.name}") String name) {
-        this.db=db; this.codes=codes; this.base=base; this.passports=passports; this.name=name; this.bankKey=bankKey.toPublicJWK();
-    }
-    /** One trusted passport issuer and its key file. */
-    public BankController(JdbcTemplate db, PreAuthorizedCodeStore codes, ECKey bankKey, String base, String passportIssuer, String keyFile, String name) throws Exception {
-        this(db, codes, bankKey, base, PassportTrust.single(passportIssuer, keyFile), name);
+    public BankController(JdbcTemplate db, @Value("${bank.base-url}") String base, PassportTrust passports, @Value("${bank.name}") String name,
+        SharedIssuer shared, SharedVerifier verifier) {
+        this.db=db; this.base=base; this.passports=passports; this.name=name; this.shared=shared; this.verifier=verifier;
     }
     static String token() { byte[] b=new byte[32]; new SecureRandom().nextBytes(b); return Base64.getUrlEncoder().withoutPadding().encodeToString(b); }
     static String hash(String s) { try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(java.nio.charset.StandardCharsets.UTF_8))); } catch(Exception e) { throw new IllegalStateException(e); } }
@@ -195,8 +153,8 @@ public class BankController {
             if (channel == null) db.update("insert into bank_audit(hire_id,action,actor,reason) values (?,'APPROVAL_REVOKED',?,?)", id, actor, reason.trim());
             else db.update("insert into bank_audit(hire_id,action,actor,reason,channel) values (?,'APPROVAL_REVOKED',?,?,?)", id, actor, reason.trim(), channel);
             directoryChanged(id);
-            // A live staff offer from the shared issuer is withdrawn too (its hook would refuse it anyway).
-            if (shared != null) shared.withdraw(String.valueOf(id));
+            // A live staff offer is withdrawn too (the issuance hook would refuse it anyway).
+            shared.withdraw(String.valueOf(id));
             return;
         }
         String completedState = switch (decision) {
@@ -255,16 +213,8 @@ public class BankController {
     }
     /** A presentation request: the wallet fetches requestUri; only whoever holds secret (a browser session, or an Authr journey) can see its result. */
     record NewPresentation(String id, String secret, Instant expiresAt, String requestUri, String walletUri) {}
-    NewPresentation newPresentation(UUID hire, String channel) {
-        // The database's clock sets the expiry, as it is the one that checks it (expires_at > now()).
-        String id=token(), secret=token();
-        if (hire==null ? staffViaShared : passportViaShared) return sharedPresentation(id,secret,hire,channel);
-        Instant expires=db.queryForObject("insert into bank_presentation(id,nonce,hire_id,browser_secret_hash,expires_at,channel) values (?,?,?,?,now() + interval '600 seconds',?) returning expires_at",java.sql.Timestamp.class,id,token(),hire,hash(secret),channel).toInstant();
-        String request=base+"/vp/request/"+id;
-        return new NewPresentation(id,secret,expires,request,"openid4vp://?request_uri="+java.net.URLEncoder.encode(request,java.nio.charset.StandardCharsets.UTF_8));
-    }
     /**
-     * What a verified passport of a trusted issuer does, whoever verified it: when it is fresh enough, with acceptable evidence, the
+     * What a verified passport of a trusted issuer does: when it is fresh enough, with acceptable evidence, the
      * hire gets the verified identity and holder key and moves to review. Anything else is refused before anything is written.
      */
     private void identityPresented(UUID hire, JsonNode c, String holderJwk) {
@@ -276,7 +226,8 @@ public class BankController {
      * A presentation the shared verifier carries out (a staff sign-in, or an applicant's passport check): its request, its response; the
      * bank collects the result ({@link #settle}). A passport check HR asked to be repeated passes on how recent it has to be.
      */
-    private NewPresentation sharedPresentation(String id, String secret, UUID hire, String channel) {
+    NewPresentation newPresentation(UUID hire, String channel) {
+        String id=token(), secret=token();
         SharedVerifier.Transaction asked;
         try {
             Instant cutoff=hire==null?null:passportCheckAfter(hire);
@@ -286,6 +237,7 @@ public class BankController {
             log.warn("The shared verifier could not start a presentation: {}", unavailable.toString());
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Presentations are unavailable. Try again shortly.");
         }
+        // The database's clock sets the expiry, as it is the one that checks it (expires_at > now()).
         Instant expires=db.queryForObject("insert into bank_presentation(id,nonce,hire_id,browser_secret_hash,expires_at,channel,verifier_transaction_id) values (?,?,?,?,now() + interval '600 seconds',?,?) returning expires_at",java.sql.Timestamp.class,id,token(),hire,hash(secret),channel,asked.id()).toInstant();
         return new NewPresentation(id,secret,expires,asked.requestUri(),asked.walletUri());
     }
@@ -295,7 +247,6 @@ public class BankController {
      * presentation; true when it changed. While the verifier can't be reached the presentation stays pending.
      */
     boolean settle(String id) {
-        if (verifier==null) return false;
         // Locked, so of several callers one collects the result; the others then find it settled.
         var rows=db.queryForList("select verifier_transaction_id,hire_id from bank_presentation where id=? and verifier_transaction_id is not null and complete=false and refused_reason is null and expires_at>now() for update",id);
         if (rows.isEmpty()) return false;
@@ -341,14 +292,14 @@ public class BankController {
         return true;
     }
     private boolean settleStaff(String id, SharedVerifier.Credential credential) {
-        // The same rules as a presentation the bank verifies itself.
-        var claims=acceptable(credential,(iss,vct)->staffIssuers().contains(iss) && vct.equals(iss+"/vct/BankStaffCredential"));
+        var claims=acceptable(credential,(iss,vct)->iss.equals(shared.issuer()) && vct.equals(iss+"/vct/BankStaffCredential"));
+        // bank_id is the issuer the credential names: the bank's tenant of the shared issuer.
         require(credential.issuer().equals(claims.path("bank_id").asText()),"Wrong bank");
         UUID staff=UUID.fromString(claims.path("staff_id").asText());
-        if (!isActive(staff)) { refuse(id,"staff_inactive","Staff access is inactive"); return true; }
+        if (!isActive(staff)) { refuse(id,"staff_inactive"); return true; }
         var current=db.queryForMap("select issued_credential from bank_hire where id=?",staff);
         if (!(current.get("issued_credential") instanceof String stored && sameCredential(stored,claims,credential.holderKey()))) {
-            refuse(id,"staff_superseded","Staff credential has been superseded"); return true;
+            refuse(id,"staff_superseded"); return true;
         }
         db.update("update bank_presentation set complete=true,staff_id=? where id=?",staff,id);
         return true;
@@ -369,70 +320,14 @@ public class BankController {
     boolean awaitingIdentity(UUID hire) {
         return db.queryForObject("select count(*) from bank_hire h where h.id=? and h.status='INVITED' and not exists (select 1 from bank_hire newer where newer.previous_hire_id=h.id)",Integer.class,hire)==1;
     }
-    @GetMapping(value="/vp/request/{id}",produces="application/json") @ResponseBody String request(@PathVariable String id) throws Exception {
-        var tx=transaction(id); String type=tx.get("hire_id")==null?"staff":"passport";
-        // The shared verifier hosts the request of a presentation it carries out.
-        require(tx.get("verifier_transaction_id")==null,"This presentation is not answered here");
-        List<Map<String,Object>> claims=new ArrayList<>();
-        for(String field: type.equals("staff")?List.of("staff_id","bank_id"):List.of("given_name","family_name","birth_date","expiry_date","assurance_level","evidence")) claims.add(Map.of("path",List.of(field)));
-        Instant cutoff=type.equals("passport")?passportCheckAfter((UUID)tx.get("hire_id")):null;
-        if(cutoff!=null) claims.add(Map.of("path",List.of("proofed_at")));
-        var body=new LinkedHashMap<String,Object>(Map.of("expires_at",((java.sql.Timestamp)tx.get("expires_at")).toInstant().toString(),"client_id",client(id),"response_type","vp_token","response_mode","direct_post","response_uri",base+"/vp/response/"+id,"nonce",tx.get("nonce"),"state",id,"dcql_query",Map.of("credentials",List.of(Map.of("id",type,"format","dc+sd-jwt","meta",Map.of("vct_values",vcts(type)),"claims",claims)))));
-        if(cutoff!=null) body.put("passport_check_after",cutoff.toString());
-        return JSON.writeValueAsString(body);
-    }
-    String client(String id) { return "redirect_uri:"+base+"/vp/response/"+id; }
-    /** The types asked for: the bank's staff credential, or a passport from any trusted passport issuer. */
-    List<String> vcts(String type) { return type.equals("staff")?staffIssuers().stream().map(i->i+"/vct/BankStaffCredential").toList():passports.vcts(); }
-    /** Who may have issued a staff credential: the bank itself (embedded), and its tenant of the shared issuer when there is one. */
-    List<String> staffIssuers() { return shared==null?List.of(base):List.of(base,shared.issuer()); }
     Map<String,Object> transaction(String id) { var rows=db.queryForList("select * from bank_presentation where id=? and expires_at>now()",id); require(rows.size()==1,"Presentation expired"); return rows.getFirst(); }
     /**
-     * A verified presentation the bank turns down (an inactive or superseded staff member). Answered 400 like any other failure, but
-     * recorded on the presentation first, and kept: the transaction commits on this exception, so the browser or Authr journey waiting
-     * on it reports "refused" at once instead of waiting for it to expire. Only a credential that verified can refuse a presentation;
-     * anything else (garbage, a wrong nonce, an untrusted key) leaves it pending, so a stranger with the QR code can't end a sign-in.
+     * A verified presentation the bank turns down (an inactive or superseded staff member), recorded so the browser or Authr journey
+     * waiting on it reports "refused" at once instead of waiting for it to expire. Only a credential that verified can refuse a
+     * presentation, so a stranger with the QR code can't end a sign-in.
      */
-    static final class PresentationRefused extends ResponseStatusException {
-        final String reason;
-        PresentationRefused(String reason, String message) { super(HttpStatus.BAD_REQUEST, message); this.reason = reason; }
-    }
-    PresentationRefused refuse(String id, String reason, String message) {
+    void refuse(String id, String reason) {
         db.update("update bank_presentation set refused_reason=? where id=? and refused_reason is null", reason, id);
-        return new PresentationRefused(reason, message);
-    }
-    @PostMapping(value="/vp/response/{id}",produces="application/json") @ResponseBody @Transactional(noRollbackFor=PresentationRefused.class) String response(@PathVariable String id,@RequestParam String state,@RequestParam("vp_token") String vp) throws Exception {
-        require(id.equals(state),"Wrong state");
-        var tx=db.queryForMap("select * from bank_presentation where id=? and expires_at>now() for update",id); require(!Boolean.TRUE.equals(tx.get("complete")),"Presentation already used"); require(tx.get("refused_reason")==null,"Presentation was refused");
-        require(tx.get("verifier_transaction_id")==null,"This presentation is not answered here");
-        String type=tx.get("hire_id")==null?"staff":"passport";
-        var entry=JSON.readTree(vp).path(type); require(entry.isArray() && entry.size()==1 && entry.get(0).isTextual(),"Expected one credential");
-        var query=CredentialQuery.builder(type,CredentialFormat.DC_SD_JWT).meta(new SdJwtVcMeta(vcts(type))).build();
-        IssuerKeyResolver resolver=(issuer,kid,chain)-> {
-            if(type.equals("staff")) {
-                if(issuer.equals(base)) return Optional.of(JSON.valueToTree(bankKey.toJSONObject()));
-                // The shared issuer's tenant key, as it publishes it (its certificate chains to the tenant CA).
-                if(shared!=null && issuer.equals(shared.issuer()) && kid.isPresent()) return shared.key(kid.get()).map(k->JSON.valueToTree(k.toPublicJWK().toJSONObject()));
-                return Optional.empty();
-            }
-            return passports.key(issuer).map(k->JSON.valueToTree(k.toPublicJWK().toJSONObject()));
-        };
-        var verified=new SdJwtVerifier().verify(new PresentationEntry.StringPresentation(entry.get(0).asText()),new PresentationVerificationParams(query,(String)tx.get("nonce"),client(id),client(id),base+"/vp/response/"+id,Optional.empty(),resolver,Clock.systemUTC()));
-        var c=verified.verifiedClaims(); String vct=c.path("vct").asText(), iss=c.path("iss").asText();
-        // A passport's type must be its own issuer's: one trusted issuer can't vouch for another's type.
-        require(type.equals("staff")?staffIssuers().contains(iss)&&vct.equals(iss+"/vct/BankStaffCredential"):passports.accepts(iss,vct),"Wrong credential type"); require(c.has("exp") && c.path("exp").asLong()>Instant.now().getEpochSecond(),"Expired credential");
-        UUID staff=null;
-        if(type.equals("passport")) {
-            identityPresented((UUID)tx.get("hire_id"),c,verified.holderKeyConfirmed().orElseThrow().toString());
-        } else {
-            // bank_id is the issuer the credential names: the bank's own address, or its tenant of the shared issuer.
-            require(iss.equals(c.path("bank_id").asText()),"Wrong bank"); staff=UUID.fromString(c.path("staff_id").asText());
-            if(!isActive(staff)) throw refuse(id,"staff_inactive","Staff access is inactive");
-            var current=db.queryForMap("select issued_credential from bank_hire where id=?",staff);
-            if(!(current.get("issued_credential") instanceof String stored && stored.split("~",2)[0].equals(entry.get(0).asText().split("~",2)[0]))) throw refuse(id,"staff_superseded","Staff credential has been superseded");
-        }
-        db.update("update bank_presentation set complete=true,staff_id=? where id=?",staff,id);
-        return "{}";
     }
     @GetMapping(value="/vp/status/{id}",produces="application/json") @ResponseBody @Transactional
     String presentationStatus(@PathVariable String id, HttpSession session) {
@@ -460,24 +355,18 @@ public class BankController {
         var h=db.queryForMap("select * from bank_hire where id=?",applicant(session)); require(Set.of("APPROVED","ACTIVE").contains(h.get("status")),"HR approval required");
         String offer=staffOffer(h); model.addAttribute("offer",offer); model.addAttribute("walletUrl",offerUri(offer)); model.addAttribute("qrImage",WalletQr.image((String)model.getAttribute("walletUrl"))); return "offer";
     }
-    /** A one-time (10 minute) pre-authorized offer of the staff credential, bound to the holder key the applicant's Passport presentation proved. */
+    /**
+     * A one-time (10 minute) offer of the staff credential from the shared issuer, as the bank's tenant: bound to the holder key the
+     * applicant's passport presentation proved, and the bank's hook checks the hire again at issuing time. bank_id names that issuer,
+     * which the credential will.
+     */
     String staffOffer(Map<String,Object> h) throws Exception {
-        if (shared!=null && shared.issuesOffers()) {
-            // From the shared issuer, as the bank's tenant: bound to the key the passport proved, and the bank's hook checks the hire again
-            // at issuing time. bank_id names that issuer, which the credential will.
-            JsonNode holder=JSON.readTree((String)h.get("holder_jwk"));
-            Map<String,String> claims=Map.of("staff_id",h.get("id").toString(),"bank_id",shared.issuer(),"given_name",(String)h.get("verified_given"),
-                    "family_name",(String)h.get("verified_family"),"department",(String)h.get("department"));
-            return shared.offer(h.get("id").toString(),claims,holder,ECKey.parse((String)h.get("holder_jwk")).computeThumbprint().toString());
-        }
-        String code=token(); codes.save(code,new PreAuthorizedCodeSession(List.of("BankStaffCredential"),Optional.empty(),Map.of("staff_id",h.get("id").toString(),"bank_id",base,"given_name",(String)h.get("verified_given"),"family_name",(String)h.get("verified_family"),"department",(String)h.get("department")),Instant.now().plusSeconds(600)));
-        return JSON.writeValueAsString(Map.of("credential_issuer",base,"credential_configuration_ids",List.of("BankStaffCredential"),"grants",Map.of("urn:ietf:params:oauth:grant-type:pre-authorized_code",Map.of("pre-authorized_code",code)),"bank_holder_jwk",JSON.readTree((String)h.get("holder_jwk"))));
+        JsonNode holder=JSON.readTree((String)h.get("holder_jwk"));
+        Map<String,String> claims=Map.of("staff_id",h.get("id").toString(),"bank_id",shared.issuer(),"given_name",(String)h.get("verified_given"),
+                "family_name",(String)h.get("verified_family"),"department",(String)h.get("department"));
+        return shared.offer(h.get("id").toString(),claims,holder,ECKey.parse((String)h.get("holder_jwk")).computeThumbprint().toString());
     }
     static String offerUri(String offer) { return "openid-credential-offer://?credential_offer="+java.net.URLEncoder.encode(offer,java.nio.charset.StandardCharsets.UTF_8); }
-    @ExceptionHandler(com.darkedges.oid4vp.core.response.PresentationVerificationException.class)
-    org.springframework.http.ResponseEntity<String> presentationRejected(Exception error) {
-        return org.springframework.http.ResponseEntity.badRequest().contentType(org.springframework.http.MediaType.APPLICATION_JSON).body("{\"error\":\"invalid_presentation\"}");
-    }
     /** One status for a presentation, the same for the portal (/vp/status) and the Journey API: expired, complete, refused or pending. */
     static String presentationStatus(Map<String,Object> tx, boolean live) {
         return !live ? "expired" : Boolean.TRUE.equals(tx.get("complete")) ? "complete" : tx.get("refused_reason")!=null ? "refused" : "pending";

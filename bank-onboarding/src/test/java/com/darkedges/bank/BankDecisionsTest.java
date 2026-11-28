@@ -1,23 +1,16 @@
 package com.darkedges.bank;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.io.TempDir;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.server.ResponseStatusException;
-import com.darkedges.oid4vci.issuer.PreAuthorizedCodeStore;
-import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
-import com.nimbusds.jose.jwk.Curve;
-import java.nio.file.*;
 import java.util.*;
 import java.sql.Date;
 class BankDecisionsTest {
- @TempDir Path dir;
  JdbcTemplate db; BankController bank; UUID id;
  @BeforeEach void setup() throws Exception {
-  db=mock(JdbcTemplate.class); var key=new ECKeyGenerator(Curve.P_256).generate();
-  Path file=dir.resolve("public.jwk"); Files.writeString(file,key.toPublicJWK().toJSONString());
-  bank=new BankController(db,mock(PreAuthorizedCodeStore.class),key,"http://bank","http://passport",file.toString(),"Example Bank"); id=UUID.randomUUID();
+  db=mock(JdbcTemplate.class);
+  bank=Banks.bank(db,"http://bank","http://passport"); id=UUID.randomUUID();
  }
  Map<String,Object> hire(String status) { return new HashMap<>(Map.of("status",status,"expected_given","Jane","expected_family","Smith","verified_given","JANE","verified_family","SMITH","birth_date",Date.valueOf("1990-01-01"),"verified_birth",Date.valueOf("1990-01-01"))); }
  @Test void cannotApproveBeforeProofing() {

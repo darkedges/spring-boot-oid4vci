@@ -263,9 +263,14 @@ Each step is its own PR and can ship without the next.
 - Step 8, staff sign-in, is built behind `BANK_VERIFY_STAFF_VIA` (`SharedVerifier`). The bank asks the verifier, and collects the
   result when the page or the Journey API asks for the status. As the verifier hands out claims rather than the credential, "superseded"
   compares the issuer, issue and expiry times and holder key with the stored credential.
-- Step 8, passport checks, is built behind `BANK_VERIFY_PASSPORT_VIA`: the bank passes `passport_check_after` to the verifier and
+- Step 8, passport checks, was built behind `BANK_VERIFY_PASSPORT_VIA`: the bank passes `passport_check_after` to the verifier and
   applies the same freshness and evidence rules to what it collects. The signature is checked by the verifier, against the passport
   key pinned in the tenant's `trustedIssuers` rather than the bank's file. A result the bank can't accept, or can't save, is not available again: the applicant starts a new check.
+- Step 9: the bank's own issuer and verifier are removed, with the `BANK_*_VIA` switches, so steps 4 and 8 no longer have a way back
+  short of running an earlier build. All data was demonstration data, so there was no reissue and no 30-day wait (1.6): staff
+  credentials the bank issued itself are refused, and HR starts reactivation for anyone still holding one. The old issuer's entry in
+  the verifier tenant settings is removed in AuthStack's `terraform/risk-e-bank`. The rest of this document describes the bank as it
+  was when the move was designed.
 
 ## Decisions
 

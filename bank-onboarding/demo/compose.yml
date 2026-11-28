@@ -68,19 +68,13 @@ services:
       BANK_DATABASE_URL: jdbc:postgresql://db:5432/showcase
       BANK_DATABASE_USER: showcase
       BANK_DATABASE_PASSWORD: showcase-local-only
-      BANK_PRIVATE_JWK_FILE: /keys/bank.jwk
       PASSPORT_ISSUER: https://issuer.demo.localhost:43443
-      PASSPORT_PUBLIC_JWK_FILE: /keys/passport-public.jwk
-      BANK_ISSUER_STORE_TYPE: memory   # the isolated demo keeps the issuer's codes and offers in memory, as before
       # The bank as a tenant of the shared issuer and verifier, calling them with its (stand-in) AuthStack worker.
       BANK_CREDENTIALS_ISSUER: https://issuer.demo.localhost:43443/t/bank
       BANK_CREDENTIALS_VERIFIER: https://verifier.demo.localhost:43443/t/bank
       BANK_CREDENTIALS_TOKEN_URL: https://authstack.demo.localhost:43443/demo-bank/as/token
       BANK_CREDENTIALS_CLIENT_ID: demo-bank-worker
       BANK_CREDENTIALS_CLIENT_SECRET: '${DEMO_WORKER_SECRET:?Run make demo-up}'
-      BANK_ISSUE_VIA: shared
-      BANK_VERIFY_STAFF_VIA: shared
-      BANK_VERIFY_PASSPORT_VIA: shared
       JAVA_TOOL_OPTIONS: '-Djavax.net.ssl.trustStore=/trust/truststore.p12 -Djavax.net.ssl.trustStorePassword=changeit'
       BANK_OIDC_CLIENT_ID: risk-e-hr
       BANK_OIDC_CLIENT_SECRET: showcase-client-only
@@ -93,7 +87,7 @@ services:
       BANK_MAIL_FROM: hr@risk-e.example.test
       BANK_SMTP_HOST: mail
       BANK_SMTP_PORT: '1025'
-    volumes: ['./runtime/jars/bank.jar:/app/bank.jar:ro', './runtime/keys:/keys:ro', './runtime/trust:/trust:ro', './bank-showcase.yml:/app/application-showcase.yml:ro']
+    volumes: ['./runtime/jars/bank.jar:/app/bank.jar:ro', './runtime/trust:/trust:ro', './bank-showcase.yml:/app/application-showcase.yml:ro']
     working_dir: /app
 volumes:
   database:

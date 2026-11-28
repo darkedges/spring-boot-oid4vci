@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([ValidateSet('help','env','doctor','setup','keys','passport-key','db-up','db-down','run','start','stop','logs','status','phone','build','test')][string] $Task = 'help')
+param([ValidateSet('help','env','doctor','db-up','db-down','run','start','stop','logs','status','phone','build','test')][string] $Task = 'help')
 $ErrorActionPreference = 'Stop'
 $script:BankRoot = Split-Path $PSScriptRoot -Parent
 
@@ -64,47 +64,6 @@ function Get-AdbExecutable {
         }
     }
     throw 'adb was not found. Set ANDROID_HOME or BANK_ADB to your Android SDK/adb installation.'
-}
-function Initialize-KeyPaths {
-    $directory = $env:BANK_SECRET_DIR
-    if (-not $directory) {
-        $base = if ($env:LOCALAPPDATA) { $env:LOCALAPPDATA } else { Join-Path ([Environment]::GetFolderPath('UserProfile')) '.local/share' }
-        $directory = Join-Path $base 'ExampleBank'
-    }
-    if (-not $env:BANK_PRIVATE_JWK_FILE) { $env:BANK_PRIVATE_JWK_FILE = Join-Path $directory 'bank-private.jwk' }
-    if (-not $env:PASSPORT_PUBLIC_JWK_FILE) { $env:PASSPORT_PUBLIC_JWK_FILE = Join-Path $directory 'passport-public.jwk' }
-}
-function Initialize-BankKey {
-    Initialize-KeyPaths
-    if (Test-Path -LiteralPath $env:BANK_PRIVATE_JWK_FILE) { Write-Host "Keeping existing bank key: $env:BANK_PRIVATE_JWK_FILE"; return }
-    $java = Assert-Java
-    [IO.Directory]::CreateDirectory((Split-Path ([IO.Path]::GetFullPath($env:BANK_PRIVATE_JWK_FILE)) -Parent)) | Out-Null
-    Invoke-Checked $java @((Join-Path $PSScriptRoot 'GenerateBankKey.java'), $env:BANK_PRIVATE_JWK_FILE)
-}
-function Initialize-PassportKey {
-    Initialize-KeyPaths
-    if (Test-Path -LiteralPath $env:PASSPORT_PUBLIC_JWK_FILE) { Write-Host "Keeping existing passport trust key: $env:PASSPORT_PUBLIC_JWK_FILE"; return }
-    $issuer = if ($env:PASSPORT_ISSUER) { $env:PASSPORT_ISSUER.TrimEnd('/') } else { 'https://issuer.zkp.au' }
-    $uri = [Uri]"$issuer/jwks"
-    if ($uri.Scheme -ne 'https' -and -not ($uri.Scheme -eq 'http' -and $uri.IsLoopback)) { throw 'Fetch the passport key over HTTPS, or localhost for local development.' }
-    $jwks = Invoke-RestMethod -Uri $uri -UserAgent 'ExampleBank-Onboarding/0.1' -TimeoutSec 20
-    $keys = @($jwks.keys | Where-Object { $_.kty -eq 'EC' -and $_.crv -eq 'P-256' -and (-not $_.use -or $_.use -eq 'sig') -and (-not $_.alg -or $_.alg -eq 'ES256') })
-    if ($env:PASSPORT_KEY_ID) { $keys = @($keys | Where-Object { $_.kid -eq $env:PASSPORT_KEY_ID }) }
-    if ($keys.Count -ne 1) {
-        $ids = ($keys | ForEach-Object { $_.kid }) -join ', '
-        throw "Expected one passport signing key; found $($keys.Count) ($ids). Set PASSPORT_KEY_ID or install a verified single public JWK manually."
-    }
-    $key = $keys[0]
-    if (-not $key.x -or -not $key.y) { throw 'Passport JWK has no public EC coordinates.' }
-    # Persist public members only, even if a remote response contains other fields.
-    $public = @{ kty = 'EC'; crv = 'P-256'; x = $key.x; y = $key.y }
-    if ($key.kid) { $public.kid = $key.kid }
-    $path = [IO.Path]::GetFullPath($env:PASSPORT_PUBLIC_JWK_FILE)
-    [IO.Directory]::CreateDirectory((Split-Path $path -Parent)) | Out-Null
-    $stream = [IO.File]::Open($path, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
-    try { $bytes = [Text.Encoding]::UTF8.GetBytes(($public | ConvertTo-Json) + "`n"); $stream.Write($bytes, 0, $bytes.Length) }
-    finally { $stream.Dispose() }
-    Write-Host "Pinned passport key '$($key.kid)' from $issuer in $path"
 }
 function Get-AppliedBankClientSecret {
     param([string] $TerraformDirectory, [string] $ClientId)
@@ -186,14 +145,15 @@ function Start-Database {
 function Get-BankComposeArguments {
     return @('compose','-f',(Join-Path $script:BankRoot 'docker-compose.yml'),'-f',(Join-Path $script:BankRoot 'docker-compose.bank.yml'))
 }
+# Said here, before anything is built or stopped: the portal would only refuse to start.
+function Assert-SharedServices {
+    $missing = @('BANK_CREDENTIALS_ISSUER','BANK_CREDENTIALS_VERIFIER','BANK_CREDENTIALS_TOKEN_URL','BANK_CREDENTIALS_CLIENT_ID','BANK_CREDENTIALS_CLIENT_SECRET') |
+        Where-Object { -not [Environment]::GetEnvironmentVariable($_, 'Process') }
+    if ($missing) { throw "Set $($missing -join ', ') in .env (see .env.example): the bank issues and verifies through the shared services." }
+}
 function Start-BankContainer {
-    Initialize-KeyPaths
     Read-DatabasePassword
-    foreach ($name in @('BANK_PRIVATE_JWK_FILE', 'PASSPORT_PUBLIC_JWK_FILE')) {
-        $file = [Environment]::GetEnvironmentVariable($name, 'Process')
-        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing key file: $file. Run make setup first." }
-        [Environment]::SetEnvironmentVariable($name, [IO.Path]::GetFullPath($file), 'Process')
-    }
+    Assert-SharedServices
     Read-MailPassword
     # A portal still running on the host would answer instead of the container.
     $running = & docker compose -p bank-onboarding ps --quiet --status running bank
@@ -237,12 +197,9 @@ function New-BankRuntimeJar {
 function Start-Bank {
     $java = Assert-Java
     Import-BankSettings
-    Initialize-KeyPaths
     Initialize-DatabaseConnection
     Read-DatabasePassword
-    foreach ($file in @($env:BANK_PRIVATE_JWK_FILE, $env:PASSPORT_PUBLIC_JWK_FILE)) {
-        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing key file: $file. Run make setup first." }
-    }
+    Assert-SharedServices
     $jar = if ($env:BANK_JAR) { $env:BANK_JAR } else { Join-Path $script:BankRoot 'target/bank-onboarding-0.1.0-SNAPSHOT.jar' }
     if (-not (Test-Path -LiteralPath $jar)) { throw 'Bank JAR is missing. Run make build first.' }
     Read-MailPassword
@@ -262,8 +219,6 @@ function Invoke-BankBuild {
     $env:JAVA_HOME = Split-Path (Split-Path $resolvedJava -Parent) -Parent
     $maven = if ($env:BANK_MVN) { $env:BANK_MVN } else { 'mvn' }
     $cache = if ($env:BANK_MAVEN_REPO) { @("-Dmaven.repo.local=$env:BANK_MAVEN_REPO") } else { @() }
-    $vpPom = Join-Path (Split-Path (Split-Path $script:BankRoot -Parent) -Parent) 'oid4vp/pom.xml'
-    Invoke-Checked $maven (@('-f', $vpPom, 'install', '-DskipTests') + $cache)
     $goal = if ($TestOnly) { 'test' } else { 'package' }
     Invoke-Checked $maven (@('-f',(Join-Path (Split-Path $script:BankRoot -Parent) 'pom.xml'),'-pl','bank-onboarding','-am',$goal) + $cache)
 }
@@ -271,7 +226,7 @@ function Invoke-BankTask {
     param([string] $Name)
     switch ($Name) {
         'help' {
-            Write-Host "make setup        Generate missing bank key and pin missing passport public key`nmake start        Setup keys, load settings, build and start the portal and PostgreSQL in Docker`nmake stop         Stop the portal and PostgreSQL, keeping the data`nmake logs         Follow the portal's log`nmake status       Show the containers`nmake run          Development: run the packaged JAR on this machine against an existing database`nmake db-up        Start PostgreSQL and wait for readiness`nmake db-down      Stop PostgreSQL and retain its data volume`nmake phone        Forward phone localhost:8094 over USB`nmake keys         Generate bank signing key only if missing`nmake passport-key Pin passport issuer public key only if missing`nmake build        Build sibling libraries and package bank with tests`nmake test         Build sibling dependencies and run bank/reactor tests`nmake doctor       Check Java and command availability`n`nSelect Java with JAVA_HOME (JDK 21+) or BANK_JAVA. Secrets come from the`ncalling shell, local .env, or secure prompts. Use make env to create .env. Run make phone`nto forward a USB-connected phone to the portal."
+            Write-Host "make start        Load settings, build and start the portal and PostgreSQL in Docker`nmake stop         Stop the portal and PostgreSQL, keeping the data`nmake logs         Follow the portal's log`nmake status       Show the containers`nmake run          Development: run the packaged JAR on this machine against an existing database`nmake db-up        Start PostgreSQL and wait for readiness`nmake db-down      Stop PostgreSQL and retain its data volume`nmake phone        Forward phone localhost:8094 over USB`nmake build        Package the bank with tests`nmake test         Run the bank tests`nmake doctor       Check Java and command availability`n`nSelect Java with JAVA_HOME (JDK 21+) or BANK_JAVA. Secrets come from the`ncalling shell, local .env, or secure prompts. Use make env to create .env. Run make phone`nto forward a USB-connected phone to the portal."
         }
         'env' { Initialize-BankEnv }
         'doctor' {
@@ -282,13 +237,10 @@ function Invoke-BankTask {
                 Write-Host "${command}: $(if ($found) { $found.Source } else { 'not on PATH' })"
             }
         }
-        'setup' { Initialize-BankKey; Initialize-PassportKey }
-        'keys' { Initialize-BankKey }
-        'passport-key' { Initialize-PassportKey }
         'db-up' { Start-Database }
         'db-down' { Read-DatabasePassword; Invoke-Checked 'docker' @('compose','-f',(Join-Path $script:BankRoot 'docker-compose.yml'),'stop') }
         'run' { Start-Bank }
-        'start' { Import-BankSettings; Initialize-BankKey; Initialize-PassportKey; Start-BankContainer }
+        'start' { Import-BankSettings; Start-BankContainer }
         # By project name: stopping, logs and status need no settings or secrets.
         'stop' { Invoke-Checked 'docker' @('compose','-p','bank-onboarding','stop') }
         'logs' { Invoke-Checked 'docker' @('compose','-p','bank-onboarding','logs','--follow','--tail','200','bank') }

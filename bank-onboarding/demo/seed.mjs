@@ -22,7 +22,7 @@ export function issuerSettings(clientId) {
   };
 }
 
-export function verifierSettings(clientId, passportKey, legacyBankKey) {
+export function verifierSettings(clientId, passportKey) {
   const query = (id, vctValues, claims) => ({credentials: [{id, format: 'dc+sd-jwt', meta: {vct_values: vctValues}, claims: claims.map(c => ({path: [c]}))}]});
   return {
     registrations: {
@@ -33,13 +33,12 @@ export function verifierSettings(clientId, passportKey, legacyBankKey) {
       },
       'staff-sign-in': {
         responseMode: 'direct_post',
-        dcqlQuery: query('staff', [`${BANK_ISSUER}${STAFF_VCT}`, `${BANK}${STAFF_VCT}`], ['staff_id', 'bank_id']),
+        dcqlQuery: query('staff', [`${BANK_ISSUER}${STAFF_VCT}`], ['staff_id', 'bank_id']),
       },
     },
     trustedIssuers: [
       {issuer: ISSUER, jwks: {keys: [passportKey]}},
       {issuer: BANK_ISSUER, jwksUri: `${BANK_ISSUER}/jwks`},
-      {issuer: BANK, jwks: {keys: [legacyBankKey]}},
     ],
     tenantApi: {clients: [clientId]},
   };
@@ -47,7 +46,7 @@ export function verifierSettings(clientId, passportKey, legacyBankKey) {
 
 export async function seed({adminToken, clientId}) {
   const key = name => JSON.parse(readFileSync(resolve(import.meta.dirname, `runtime/keys/${name}-public.jwk`), 'utf8'));
-  for (const [service, settings] of [[ISSUER, issuerSettings(clientId)], [VERIFIER, verifierSettings(clientId, key('passport'), key('bank'))]]) {
+  for (const [service, settings] of [[ISSUER, issuerSettings(clientId)], [VERIFIER, verifierSettings(clientId, key('passport'))]]) {
     const response = await demoFetch(`${service}/admin/api/tenants/${ENVIRONMENT}`, {
       method: 'PUT', headers: {'Content-Type': 'application/json', Authorization: `Bearer ${adminToken}`},
       body: JSON.stringify({slug: 'bank', enabled: true, settings}),

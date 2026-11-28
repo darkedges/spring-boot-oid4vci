@@ -85,4 +85,13 @@ class StaffSignInTest {
         assertThat(BankSecurity.grantsHr("hr", withRole, "roles")).isTrue();
         assertThat(BankSecurity.grantsHr("staff", withRole, "roles")).isFalse();
     }
+
+    @Test void onlyARefusedStaffSignInShowsTheStaffMessage() {
+        var denied = new org.springframework.security.oauth2.core.OAuth2AuthenticationException("access_denied");
+        var other = new org.springframework.security.oauth2.core.OAuth2AuthenticationException("invalid_token_response");
+        assertThat(BankSecurity.signInFailurePage("/login/oauth2/code/staff", denied)).isEqualTo("/?staff=refused");
+        assertThat(BankSecurity.signInFailurePage("/login/oauth2/code/staff", other)).isEqualTo("/?signin=failed");
+        assertThat(BankSecurity.signInFailurePage("/login/oauth2/code/hr", denied)).isEqualTo("/?signin=failed");
+        assertThat(BankSecurity.signInFailurePage(null, denied)).isEqualTo("/?signin=failed");
+    }
 }

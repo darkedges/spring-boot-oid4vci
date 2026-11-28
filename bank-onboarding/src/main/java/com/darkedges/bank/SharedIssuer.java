@@ -5,9 +5,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.nimbusds.jose.JOSEObjectType;
 import com.nimbusds.jose.JWSAlgorithm;
-import com.nimbusds.jose.jwk.JWK;
-import com.nimbusds.jose.jwk.JWKMatcher;
-import com.nimbusds.jose.jwk.JWKSelector;
 import com.nimbusds.jose.jwk.source.JWKSource;
 import com.nimbusds.jose.jwk.source.JWKSourceBuilder;
 import com.nimbusds.jose.proc.DefaultJOSEObjectTypeVerifier;
@@ -30,7 +27,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -38,15 +34,15 @@ import java.util.concurrent.ConcurrentHashMap;
  * The bank's tenant of the platform's shared credential issuer (bank-onboarding/docs/migration-to-shared-services.md):
  * <ul>
  *   <li>staff offers through the issuer's tenant API, with the bank's own worker token ({@link #offer}, {@link #withdraw});</li>
- *   <li>the tenant's published keys, to trust staff credentials it issued, and to check the issuer's calls to the bank's hook
- *       ({@link #verifyHookCall}): a {@code hook+jwt} signed by the tenant's issuer key, for this exact URL and body, used once.</li>
+ *   <li>the tenant's published keys, to check the issuer's calls to the bank's hook ({@link #verifyHookCall}): a {@code hook+jwt}
+ *       signed by the tenant's issuer key, for this exact URL and body, used once.</li>
  * </ul>
  */
 public final class SharedIssuer {
 
     /** The bank's settings for its tenant (bank.credentials.*). */
     public record Settings(String issuer, URI tokenUrl, String clientId, String clientSecret, String hookBaseUrl,
-                           List<String> offerConfigurations, boolean issueOffers) {}
+                           List<String> offerConfigurations) {}
 
     /** A call to the bank's hook that didn't come from its tenant of the issuer, or was replayed. */
     public static final class HookCallRejected extends RuntimeException {
@@ -96,18 +92,6 @@ public final class SharedIssuer {
     }
 
     public String issuer() { return settings.issuer(); }
-
-    public boolean issuesOffers() { return settings.issueOffers(); }
-
-    /** The tenant's key with this kid, as published at its /jwks (a fresh fetch for a kid not seen yet). */
-    public Optional<JWK> key(String kid) {
-        try {
-            List<JWK> found = keys.get(new JWKSelector(new JWKMatcher.Builder().keyID(kid).build()), null);
-            return found.isEmpty() ? Optional.empty() : Optional.of(found.getFirst());
-        } catch (Exception e) {
-            return Optional.empty();
-        }
-    }
 
     /**
      * A staff offer for this hire, from the shared issuer: the issuer's offer JSON, plus {@code bank_holder_jwk} (the wallet uses it to

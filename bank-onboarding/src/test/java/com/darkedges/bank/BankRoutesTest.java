@@ -1,29 +1,19 @@
 package com.darkedges.bank;
 
-import com.darkedges.oid4vci.issuer.PreAuthorizedCodeStore;
-import com.nimbusds.jose.jwk.Curve;
-import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.servlet.view.InternalResourceView;
-import java.nio.file.*;
 import java.util.List;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 class BankRoutesTest {
-    @TempDir Path dir;
     @Test void hrReturnUrlAcceptsTrailingSlashAndContinueParameter() throws Exception {
-        var key=new ECKeyGenerator(Curve.P_256).generate();
-        Path publicKey=dir.resolve("issuer.jwk");
-        Files.writeString(publicKey,key.toPublicJWK().toJSONString());
         var db=mock(JdbcTemplate.class);
         when(db.queryForList(anyString())).thenReturn(List.of());
-        var controller=new BankController(db,mock(PreAuthorizedCodeStore.class),key,
-                "http://localhost:8094","https://issuer.example",publicKey.toString(),"Example Bank");
+        var controller=Banks.bank(db,"http://localhost:8094","https://issuer.example");
         var mvc=MockMvcBuilders.standaloneSetup(controller)
                 .setSingleView(new InternalResourceView("/WEB-INF/route-test.jsp")).build();
         mvc.perform(get("/")).andExpect(model().attribute("showLogout",false));

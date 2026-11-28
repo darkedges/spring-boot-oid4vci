@@ -1,22 +1,15 @@
 package com.darkedges.bank;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpSession;
-import com.darkedges.oid4vci.issuer.PreAuthorizedCodeStore;
-import com.nimbusds.jose.jwk.*;
-import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
-import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 class PresentationStatusTest {
- @TempDir Path dir;
  JdbcTemplate db; BankController bank; MockHttpSession session;
  @BeforeEach void setup() throws Exception {
-  db=mock(JdbcTemplate.class);var key=new ECKeyGenerator(Curve.P_256).generate();var file=dir.resolve("public.jwk");Files.writeString(file,key.toPublicJWK().toJSONString());
-  bank=new BankController(db,mock(PreAuthorizedCodeStore.class),key,"https://hr.bank.darkedges.com","https://issuer.example",file.toString(),"Bank");
+  db=mock(JdbcTemplate.class);bank=Banks.bank(db,"https://hr.bank.darkedges.com","https://issuer.example");
   session=new MockHttpSession();session.setAttribute("vp:request","secret");
  }
  void outcome(boolean complete,Instant expiry) {

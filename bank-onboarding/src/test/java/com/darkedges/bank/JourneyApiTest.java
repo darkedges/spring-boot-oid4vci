@@ -1,6 +1,5 @@
 package com.darkedges.bank;
 
-import com.darkedges.oid4vci.issuer.PreAuthorizedCodeStore;
 import com.nimbusds.jose.jwk.Curve;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import org.junit.jupiter.api.*;
@@ -14,12 +13,19 @@ import java.time.*;
 import java.util.*;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 
 /**
  * The Journey API against a real PostgreSQL database (BANK_TEST_DATABASE_URL, e.g. jdbc:postgresql://localhost:15433/bank?user=bank&password=bank;
  * skipped without it), so the SQL, the row locks and the schema additions are exercised for real. The token rules are tested without one.
  */
 class JourneyApiTest {
+    static String publicKey() {
+        try { return new ECKeyGenerator(Curve.P_256).generate().toPublicJWK().toJSONString(); }
+        catch (com.nimbusds.jose.JOSEException e) { throw new IllegalStateException(e); }
+    }
     static final String BASE = "https://hr.bank.example";
 
     @Nested class TokenRules {
@@ -55,17 +61,24 @@ class JourneyApiTest {
             db = new JdbcTemplate(new DriverManagerDataSource(url));
             db.execute("drop table if exists bank_issued_credential, bank_applicant_ref, bank_presentation, bank_audit, bank_hire cascade");
             for (String statement : new String(getClass().getResourceAsStream("/schema.sql").readAllBytes()).split(";")) if (!statement.isBlank()) db.execute(statement);
-            var key = new ECKeyGenerator(Curve.P_256).generate();
-            var file = dir.resolve("passport.jwk"); Files.writeString(file, key.toPublicJWK().toJSONString());
-            bank = new BankController(db, mock(PreAuthorizedCodeStore.class), key, BASE, "https://issuer.example", file.toString(), "Bank");
+            // The shared verifier carries out each presentation; the shared issuer answers each offer.
+            var verifier = mock(SharedVerifier.class);
+            when(verifier.create(anyString(), anyString(), any(), any())).thenAnswer(call -> new SharedVerifier.Transaction(
+                    "vt-" + call.getArgument(1), "https://verifier.example/request", "openid4vp://?request_uri=" + call.getArgument(1)));
+            var issuer = mock(SharedIssuer.class);
+            when(issuer.issuer()).thenReturn("https://issuer.bank.example");
+            when(issuer.offer(anyString(), any(), any(), anyString())).thenReturn("{\"credential_issuer\":\"https://issuer.bank.example\"}");
+            bank = new BankController(db, BASE, PassportTrust.of("https://issuer.example"), "Bank", issuer, verifier);
             api = new JourneyApiController(db, bank, 2);
         }
 
+        /** A real public key: an offer pins the thumbprint of the key the passport proved. */
+        private static final String HOLDER = publicKey();
         String hire(String invite, String status, Instant inviteExpires) {
             UUID id = UUID.randomUUID();
             db.update("insert into bank_hire(id,expected_given,expected_family,birth_date,email,department,status,invite_hash,invite_expires,holder_jwk,verified_given,verified_family) values (?,?,?,?,?,?,?,?,?,?,?,?)",
                 id, "Ada", "Lovelace", LocalDate.of(1990, 1, 1), "ada@example.test", "Risk", status, BankController.hash(invite), Timestamp.from(inviteExpires),
-                "{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"x\",\"y\":\"y\"}", "Ada", "Lovelace");
+                HOLDER, "Ada", "Lovelace");
             return id.toString();
         }
         void offer(String ref) { try { api.offer(ref); } catch (RuntimeException e) { throw e; } catch (Exception e) { throw new IllegalStateException(e); } }
@@ -83,7 +96,7 @@ class JourneyApiTest {
 
             var started = api.startPassportPresentation(ref);
             String id = (String) started.get("presentationId"), secret = (String) started.get("completionSecret");
-            assertThat((String) started.get("walletUri")).startsWith("openid4vp://?request_uri=").contains(java.net.URLEncoder.encode(BASE + "/vp/request/" + id, java.nio.charset.StandardCharsets.UTF_8));
+            assertThat((String) started.get("walletUri")).isEqualTo("openid4vp://?request_uri=" + id);
             assertThat(api.presentation(id, secret)).containsEntry("status", "pending");
             assertThat(code(() -> api.consume(id, secret))).isEqualTo("409 not_complete");
 
@@ -157,7 +170,7 @@ class JourneyApiTest {
             var started = api.startStaffPresentation(Jwt.withTokenValue("t").header("alg", "ES256").claim("client_id", "authr").build());
             String id = (String) started.get("presentationId"), secret = (String) started.get("completionSecret");
             assertThat(api.presentation(id, secret)).isEqualTo(Map.of("status", "pending"));
-            // What /vp/response records when the wallet presents a valid credential of an inactive staff member.
+            // What the bank records when the wallet presents a valid credential of an inactive staff member.
             db.update("update bank_presentation set refused_reason='staff_inactive' where id=?", id);
             assertThat(api.presentation(id, secret)).isEqualTo(Map.of("status", "refused", "refusedReason", "staff_inactive"));
             assertThat(code(() -> api.consume(id, secret))).isEqualTo("409 not_complete");

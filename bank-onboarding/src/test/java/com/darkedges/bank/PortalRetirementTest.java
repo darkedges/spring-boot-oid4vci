@@ -1,10 +1,6 @@
 package com.darkedges.bank;
 
-import com.darkedges.oid4vci.issuer.PreAuthorizedCodeStore;
-import com.nimbusds.jose.jwk.Curve;
-import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.*;
@@ -12,7 +8,6 @@ import org.springframework.security.oauth2.client.registration.*;
 import org.springframework.security.oauth2.core.AuthorizationGrantType;
 import org.springframework.ui.ExtendedModelMap;
 import org.springframework.web.server.ResponseStatusException;
-import java.nio.file.*;
 import java.util.List;
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -20,14 +15,11 @@ import static org.mockito.Mockito.*;
 
 /** While the applicant journey runs in Authr and staff sign in through AuthStack, the portal's own pages for them are retired. */
 class PortalRetirementTest {
-    @TempDir Path dir;
     JdbcTemplate db; BankController bank;
 
     @BeforeEach void setUp() throws Exception {
-        var key = new ECKeyGenerator(Curve.P_256).generate();
-        var file = dir.resolve("passport.jwk"); Files.writeString(file, key.toPublicJWK().toJSONString());
         db = mock(JdbcTemplate.class);
-        bank = new BankController(db, mock(PreAuthorizedCodeStore.class), key, "https://bank.example", "https://issuer.example", file.toString(), "Bank");
+        bank = Banks.bank(db, "https://bank.example", "https://issuer.example");
     }
 
     @SuppressWarnings("unchecked")

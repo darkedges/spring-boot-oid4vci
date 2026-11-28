@@ -65,10 +65,9 @@ The demo creates its signing keys, certificate authorities and secrets under ign
 
 ## Record
 
-The narration (`voiceover.json`), RUNBOOK.md and any earlier video still describe the bank issuing and verifying for itself. They are
-to be updated, and the video recorded again, once the bank's own issuer and verifier are removed. `make demo-rehearse` runs the
-current flow. One visible difference: for a refused sign-in the wallet reports success (the verifier received the presentation), and
-the bank's page says access was refused.
+The narration (`voiceover.json`), RUNBOOK.md and any earlier video still describe the bank issuing and verifying for itself, which
+it no longer does. They are to be updated and the video recorded again. `make demo-rehearse` runs the current flow. For a refused
+sign-in the wallet says its presentation was sent, and the bank's page says access was refused.
 
 ```powershell
 make demo-reset

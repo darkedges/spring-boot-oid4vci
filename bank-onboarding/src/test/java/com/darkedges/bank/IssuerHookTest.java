@@ -24,7 +24,6 @@ import java.util.*;
 
 import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 /** The bank's issuance hook: only its own tenant of the shared issuer may call it, and the bank's rules decide what is issued. */
 class IssuerHookTest {
@@ -41,7 +40,7 @@ class IssuerHookTest {
     }
 
     @BeforeEach void issuer() {
-        shared = new SharedIssuer(new SharedIssuer.Settings(ISSUER, null, "", "", HOOK, List.of("BankStaffCredential"), true),
+        shared = new SharedIssuer(new SharedIssuer.Settings(ISSUER, null, "", "", HOOK, List.of("BankStaffCredential")),
                 HttpClient.newHttpClient(), Clock.systemUTC(), new ImmutableJWKSet<>(new JWKSet(tenantKey.toPublicJWK())));
     }
 
@@ -106,9 +105,7 @@ class IssuerHookTest {
             db = new JdbcTemplate(new DriverManagerDataSource(url));
             db.execute("drop table if exists bank_issued_credential, bank_directory_outbox, bank_applicant_ref, bank_presentation, bank_audit, bank_hire cascade");
             for (String statement : new String(getClass().getResourceAsStream("/schema.sql").readAllBytes()).split(";")) if (!statement.isBlank()) db.execute(statement);
-            ObjectProvider<SharedIssuer> issuers = mock(ObjectProvider.class);
-            when(issuers.getIfAvailable()).thenReturn(shared);
-            hook = new IssuerHookController(db, issuers, mock(ObjectProvider.class));
+            hook = new IssuerHookController(db, shared, mock(ObjectProvider.class));
             holder = new ECKeyGenerator(Curve.P_256).generate();
             hire = UUID.randomUUID();
             db.update("insert into bank_hire(id,expected_given,expected_family,birth_date,email,department,status,holder_jwk) values (?,'Ada','Lovelace','1990-01-01','ada@bank.example','Risk','APPROVED',?)",
@@ -156,6 +153,12 @@ class IssuerHookTest {
             assertThat(db.queryForObject("select count(*) from bank_issued_credential where deleted_at is not null", Integer.class)).isEqualTo(1);
             assertThat(db.queryForObject("select count(*) from bank_audit where hire_id=? and action='CREDENTIAL_DELETED'", Integer.class, hire)).isEqualTo(1);
             assertThat(db.queryForObject("select status from bank_hire where id=?", String.class, hire)).isEqualTo("ACTIVE");
+        }
+
+        @Test void refusesAnAttemptANewerOneHasReplaced() throws Exception {
+            db.update("insert into bank_hire(id,expected_given,expected_family,birth_date,email,department,previous_hire_id) values (?,'Ada','Lovelace','1990-01-01','ada@bank.example','Risk',?)",
+                    UUID.randomUUID(), hire);
+            assertThat(authorize(body("dc+sd-jwt", holder.computeThumbprint().toString(), null))).isEqualTo(409);
         }
 
         @Test void refusesAnotherWalletAClosedHireAnUnknownOneAndAnUnsignedCall() throws Exception {

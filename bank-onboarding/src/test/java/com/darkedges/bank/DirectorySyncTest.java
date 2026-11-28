@@ -1,6 +1,5 @@
 package com.darkedges.bank;
 
-import com.darkedges.oid4vci.issuer.PreAuthorizedCodeStore;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nimbusds.jose.jwk.Curve;
@@ -67,7 +66,7 @@ class DirectorySyncTest {
             for (String statement : new String(getClass().getResourceAsStream("/schema.sql").readAllBytes()).split(";")) if (!statement.isBlank()) db.execute(statement);
             var key = new ECKeyGenerator(Curve.P_256).generate();
             var file = dir.resolve("passport.jwk"); Files.writeString(file, key.toPublicJWK().toJSONString());
-            bank = new BankController(db, mock(PreAuthorizedCodeStore.class), key, "https://bank.example", "https://issuer.example", file.toString(), "Bank");
+            bank = Banks.bank(db, "https://bank.example", "https://issuer.example");
             outbox = new DirectoryOutbox(db);
             bank.setDirectory(outbox);
             snapshots = new StaffSnapshot(db);

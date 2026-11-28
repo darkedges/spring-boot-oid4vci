@@ -1,15 +1,10 @@
 package com.darkedges.bank;
 
-import com.darkedges.oid4vci.issuer.PreAuthorizedCodeStore;
-import com.nimbusds.jose.jwk.Curve;
-import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import org.junit.jupiter.api.*;
-import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.ui.ExtendedModelMap;
 import org.springframework.web.server.ResponseStatusException;
-import java.nio.file.*;
 import java.sql.Date;
 import java.util.*;
 import static org.assertj.core.api.Assertions.*;
@@ -17,13 +12,10 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 class ReverificationTest {
-    @TempDir Path dir;
     JdbcTemplate db; BankController bank; UUID previous;
     @BeforeEach void setup() throws Exception {
         db=mock(JdbcTemplate.class); previous=UUID.randomUUID();
-        var key=new ECKeyGenerator(Curve.P_256).generate();
-        Path file=dir.resolve("public.jwk"); Files.writeString(file,key.toPublicJWK().toJSONString());
-        bank=new BankController(db,mock(PreAuthorizedCodeStore.class),key,"https://hr.bank.darkedges.com","https://issuer.example",file.toString(),"Example Bank");
+        bank=Banks.bank(db,"https://hr.bank.darkedges.com","https://issuer.example");
     }
     Map<String,Object> old(String status) {
         return new HashMap<>(Map.of("status",status,"expected_given","Jane","expected_family","Smith","birth_date",Date.valueOf("1990-01-01"),"email","fixture@example.com","department","Finance"));

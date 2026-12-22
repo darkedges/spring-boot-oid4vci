@@ -165,6 +165,22 @@
       </p>
     </div>
   </section>
+
+  <section class="panel" id="paymentPanel" style="display:none;">
+    <h2>Add a payment account to the wallet</h2>
+    <p class="hint">
+      Open this page on the phone that has the wallet. A real bank would send the code another way, such as a text message; this demo
+      shows it here. The code works once, so a mistake means creating a new offer.
+    </p>
+    <div class="row">
+      <button id="createPaymentOffer">Create payment account offer</button>
+      <span id="paymentStatus" class="status"></span>
+    </div>
+    <div id="paymentResult" style="display:none;">
+      <p>Code: <strong id="paymentCode"></strong></p>
+      <p><a id="paymentLink">Open in the wallet</a></p>
+    </div>
+  </section>
 </main>
 
 <script>
@@ -182,6 +198,7 @@
       const meta = await res.json();
       const configs = meta.credential_configurations_supported || {};
       const ids = Object.keys(configs);
+      if (configs.PaymentAccount) document.getElementById('paymentPanel').style.display = 'block';
       if (ids.length === 0) {
         el.innerHTML = '<span class="hint">No configurations found.</span>';
         return;
@@ -216,6 +233,28 @@
       const uri = 'openid-credential-offer://?credential_offer=' + encodeURIComponent(JSON.stringify(offer));
       document.getElementById('offerUri').value = uri;
       resultBox.style.display = 'block';
+      status.textContent = 'Offer created.';
+      status.className = 'status ok';
+    } catch (e) {
+      status.textContent = 'Failed to create offer: ' + e.message;
+      status.className = 'status err';
+    }
+  });
+
+  document.getElementById('createPaymentOffer').addEventListener('click', async () => {
+    const status = document.getElementById('paymentStatus');
+    const result = document.getElementById('paymentResult');
+    result.style.display = 'none';
+    status.textContent = 'Creating offer…';
+    status.className = 'status';
+    try {
+      const res = await fetch(tenantPrefix + '/demo/payment-offer', { method: 'POST' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const { offer, tx_code } = await res.json();
+      document.getElementById('paymentCode').textContent = tx_code;
+      document.getElementById('paymentLink').href =
+        'openid-credential-offer://?credential_offer=' + encodeURIComponent(JSON.stringify(offer));
+      result.style.display = 'block';
       status.textContent = 'Offer created.';
       status.className = 'status ok';
     } catch (e) {

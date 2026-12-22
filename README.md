@@ -66,6 +66,19 @@ TOKEN=$(curl -s -X POST http://localhost:8092/token \
 
 Both formats were confirmed working end to end this way against a live instance.
 
+### Payment accounts (profile `payment`)
+
+Adds `PaymentAccount`, the demo bank's SCA attestation (EUDI TS12): a wallet signs a payment with its key. It is issued only to a key in
+an Android phone's secure hardware (see "Hardware keys" below), from an offer that needs a code. Two settings are required, and the
+issuer doesn't start without them:
+
+- **`PAYMENT_ANDROID_APPS`**: the wallet apps accepted, as `package.name=sha256` of the signing certificate, comma-separated.
+- **`PAYMENT_BANK_ENCRYPTION_JWK`**: the bank's **public** P-256 encryption key, as a JWK. The wallet encrypts each payment to it, so the
+  merchant can't read it. A private key is refused, because this is published.
+
+The issuer's page then shows **Add a payment account to the wallet**. The account is made up and the same for everyone, and the page
+shows the code that a real bank would send separately.
+
 ## Running the demo wallet
 
 ```bash

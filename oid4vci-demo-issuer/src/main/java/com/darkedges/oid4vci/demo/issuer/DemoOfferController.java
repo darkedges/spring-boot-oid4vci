@@ -54,7 +54,8 @@ public class DemoOfferController {
     public String offer(HttpServletRequest servletRequest) {
         IssuerContext context = issuers.resolve(servletRequest);
         CredentialIssuerMetadata metadata = templates.credentialIssuer(context).resolve(context.issuerIdentifier());
-        List<String> configurationIds = metadata.credentialConfigurationsSupported().keySet().stream().filter(id -> !"PassportCredential".equals(id)).toList();
+        List<String> configurationIds = metadata.credentialConfigurationsSupported().keySet().stream()
+                .filter(id -> !"PassportCredential".equals(id) && !PaymentOfferController.CONFIGURATION_ID.equals(id)).toList();
         String code = randomCode();
 
         codes.offer(context, code, new PreAuthorizedCodeSession(

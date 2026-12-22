@@ -1,0 +1,23 @@
+# Adds the demo bank's payment account (an EUDI TS12 SCA attestation). Off by default. See PaymentOfferController and the README.
+# The two PAYMENT_ variables have no default, so the issuer doesn't start without them.
+demo:
+  payment:
+    # Appended to application.yml's credential-configurations-supported, hence the leading comma.
+    credential-configuration: >-
+      ,"PaymentAccount":{"format":"dc+sd-jwt",
+      "vct":"/vct/PaymentAccount","scope":"PaymentAccount",
+      "claims":[{"path":["account_ref"],"mandatory":true},{"path":["account_holder"]},{"path":["pan_last4"]}],
+      "proof_types_supported":{"jwt":{"proof_signing_alg_values_supported":["ES256"]}},
+      "cryptographic_binding_methods_supported":["jwk"]}
+    # Public: it is served in the Type Metadata.
+    bank-encryption-jwk: ${PAYMENT_BANK_ENCRYPTION_JWK}
+
+oid4vci:
+  issuer:
+    hardware-key-configurations: PaymentAccount
+    android-apps: ${PAYMENT_ANDROID_APPS}
+    type-metadata: >-
+      {"PaymentAccount":{"name":"Demo Bank payment account",
+      "category":"urn:eu:europa:ec:eudi:sua:sca",
+      "transaction_data_types":{"urn:eudi:sca:payment:1":{}},
+      "presentation_encryption":{"jwks":{"keys":[${demo.payment.bank-encryption-jwk}]},"enc":"A256GCM"}}}

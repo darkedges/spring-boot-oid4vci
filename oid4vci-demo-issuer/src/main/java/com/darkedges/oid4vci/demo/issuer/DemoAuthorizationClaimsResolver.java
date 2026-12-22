@@ -19,6 +19,10 @@ public class DemoAuthorizationClaimsResolver implements AuthorizationClaimsResol
     @Override
     public Map<String, String> resolveClaims(List<String> credentialConfigurationIds) {
         if (credentialConfigurationIds.contains("PassportCredential")) throw new com.darkedges.oid4vci.core.error.Oid4vciException(com.darkedges.oid4vci.core.error.Oid4vciErrorCode.INVALID_REQUEST,"PassportCredential requires identity proofing");
+        if (credentialConfigurationIds.contains(PaymentOfferController.CONFIGURATION_ID)) {
+            throw new com.darkedges.oid4vci.core.error.Oid4vciException(
+                    com.darkedges.oid4vci.core.error.Oid4vciErrorCode.INVALID_REQUEST, "PaymentAccount is only issued from the bank's offer");
+        }
         return Map.of("given_name", "Jane", "family_name", "Doe");
     }
 }

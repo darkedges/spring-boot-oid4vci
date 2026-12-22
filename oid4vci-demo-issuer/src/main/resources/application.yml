@@ -52,7 +52,7 @@ oid4vci:
       "org.iso.18013.5.1.mDL":{"format":"mso_mdoc","doctype":"org.iso.18013.5.1.mDL","scope":"org.iso.18013.5.1.mDL",
       "claims":[{"path":["org.iso.18013.5.1","given_name"]},{"path":["org.iso.18013.5.1","family_name"],"mandatory":true}],
       "proof_types_supported":{"jwt":{"proof_signing_alg_values_supported":["ES256"]}},
-      "cryptographic_binding_methods_supported":["cose_key"]}}
+      "cryptographic_binding_methods_supported":["cose_key"]}${demo.payment.credential-configuration:}}
     # Advertises batch_credential_issuance in the Issuer Metadata (OID4VCI 1.0 Final Section 12.2.4):
     # the Credential Endpoint accepts up to this many proofs per Credential Request, minting one
     # Credential per proof against the same claim values. 10 has no significance beyond matching the

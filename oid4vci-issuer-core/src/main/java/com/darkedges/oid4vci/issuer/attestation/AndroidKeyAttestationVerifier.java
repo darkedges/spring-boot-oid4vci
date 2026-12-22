@@ -26,7 +26,7 @@ import java.util.Set;
  * <p>A key is accepted when it was made in secure hardware for this very request, can only sign, needs a strong biometric (never a
  * PIN) for every signature, and belongs to one of the expected apps on a locked phone running the maker's own software.
  *
- * <p>Not checked: whether Google has revoked the chain ({@code https://android.googleapis.com/attestation/status}).
+ * <p>None of the chain's certificates may be revoked: keys that sign attestations have leaked, and could vouch for anything.
  *
  * @see <a href="https://source.android.com/docs/security/features/keystore/attestation">Key and ID attestation</a>
  */
@@ -51,12 +51,14 @@ public final class AndroidKeyAttestationVerifier {
 
     private final Set<PublicKey> roots;
     private final Set<AndroidApp> apps;
+    private final AttestationRevocations revocations;
     private final Clock clock;
 
     /** @param apps the apps whose keys are accepted. With none, every key is refused. */
-    public AndroidKeyAttestationVerifier(Set<PublicKey> roots, Set<AndroidApp> apps, Clock clock) {
+    public AndroidKeyAttestationVerifier(Set<PublicKey> roots, Set<AndroidApp> apps, AttestationRevocations revocations, Clock clock) {
         this.roots = Set.copyOf(roots);
         this.apps = Set.copyOf(apps);
+        this.revocations = revocations;
         this.clock = clock;
     }
 
@@ -64,6 +66,7 @@ public final class AndroidKeyAttestationVerifier {
      * @param chain     the key's own certificate first
      * @param challenge what the key must have been made for
      * @return the attested key
+     * @throws AttestationRevocations.UnavailableException when it can't be told now whether the chain is revoked
      */
     public ECKey verify(List<X509Certificate> chain, byte[] challenge) {
         if (chain.isEmpty()) throw refused("the certificate chain is empty", null);
@@ -72,6 +75,10 @@ public final class AndroidKeyAttestationVerifier {
             verifyDescription(chain.get(0).getExtensionValue(EXTENSION), challenge);
         } catch (IllegalArgumentException | ArithmeticException e) {
             throw refused("the attestation is malformed", e);
+        }
+        // Last, so the list is only fetched for an attestation that is otherwise good.
+        for (X509Certificate certificate : chain) {
+            if (revocations.isRevoked(certificate.getSerialNumber())) throw refused("a certificate in the chain has been revoked", null);
         }
         try {
             return new ECKey.Builder(Curve.P_256, (ECPublicKey) chain.get(0).getPublicKey()).build();

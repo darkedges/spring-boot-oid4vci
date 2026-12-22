@@ -4,6 +4,7 @@ import com.darkedges.oid4vci.core.clientattestation.ClientAttestation;
 import com.darkedges.oid4vci.core.error.AttestationChallengeRequiredException;
 import com.darkedges.oid4vci.core.error.Oid4vciErrorCode;
 import com.darkedges.oid4vci.core.error.Oid4vciException;
+import com.darkedges.oid4vci.issuer.attestation.AttestationRevocations;
 import com.darkedges.oid4vci.issuer.InMemoryNonceStore;
 import com.darkedges.oid4vci.issuer.NonceService;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -59,5 +60,13 @@ class Oid4vciExceptionHandlerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(MAPPER.readTree(response.getBody()).get("error").asText()).isEqualTo("use_attestation_challenge");
         assertThat(response.getHeaders().getFirst(ClientAttestation.CHALLENGE_HEADER_NAME)).isEqualTo("fresh-challenge-value");
+    }
+
+    @Test
+    void asksTheWalletToRetryWhenRevocationIsUnknown() throws Exception {
+        ResponseEntity<String> response = handler().handle(new AttestationRevocations.UnavailableException("down", null));
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(response.getHeaders().getFirst("Retry-After")).isEqualTo("60");
+        assertThat(MAPPER.readTree(response.getBody()).get("error").asText()).isEqualTo("temporarily_unavailable");
     }
 }

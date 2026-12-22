@@ -5,6 +5,7 @@ import com.darkedges.oid4vci.core.error.AttestationChallengeRequiredException;
 import com.darkedges.oid4vci.core.error.Oid4vciErrorCode;
 import com.darkedges.oid4vci.core.error.Oid4vciException;
 import com.darkedges.oid4vci.issuer.NonceService;
+import com.darkedges.oid4vci.issuer.attestation.AttestationRevocations;
 import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.springframework.http.CacheControl;
@@ -65,6 +66,17 @@ public class Oid4vciExceptionHandler {
         body.put("error_description", "The issuer could not confirm this credential with its tenant. Try again shortly.");
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).cacheControl(CacheControl.noStore())
                 .header("Retry-After", "5").contentType(MediaType.APPLICATION_JSON).body(body.toString());
+    }
+
+    /** It couldn't be told whether the phone's attestation key is revoked. Nothing is wrong with the request, so the wallet may try again. */
+    @ExceptionHandler(AttestationRevocations.UnavailableException.class)
+    public ResponseEntity<String> handle(AttestationRevocations.UnavailableException e) {
+        System.getLogger(Oid4vciExceptionHandler.class.getName()).log(System.Logger.Level.WARNING, "no credential issued", e);
+        ObjectNode body = JsonNodeFactory.instance.objectNode();
+        body.put("error", "temporarily_unavailable");
+        body.put("error_description", "The issuer could not check this phone's key. Try again shortly.");
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).cacheControl(CacheControl.noStore())
+                .header("Retry-After", "60").contentType(MediaType.APPLICATION_JSON).body(body.toString());
     }
 
     /** As {@link #handle(Oid4vciException, jakarta.servlet.http.HttpServletRequest)}, for a single-tenant issuer. */

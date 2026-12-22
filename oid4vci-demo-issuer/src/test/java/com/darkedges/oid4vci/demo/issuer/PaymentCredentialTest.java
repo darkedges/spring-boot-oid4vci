@@ -26,6 +26,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
@@ -40,10 +41,12 @@ class PaymentCredentialTest {
     private static final HttpClient HTTP = HttpClient.newHttpClient();
     private static final String GRANT = "urn:ietf:params:oauth:grant-type:pre-authorized_code";
     private static final ECKey BANK = newKey();
+    private static final Map<String, ECKey> TRUSTEES = Map.of("bank", newKey(), "scheme", newKey(), "regulator", newKey());
 
     @DynamicPropertySource
     static void settings(DynamicPropertyRegistry registry) {
         registry.add("PAYMENT_BANK_ENCRYPTION_JWK", () -> BANK.toPublicJWK().toJSONString());
+        registry.add("PAYMENT_ESCROW_TRUSTEES", () -> trustees(TRUSTEES, false));
         registry.add("PAYMENT_ANDROID_APPS", () -> "com.example.wallet=" + "00".repeat(32));
     }
 
@@ -64,6 +67,31 @@ class PaymentCredentialTest {
         JsonNode key = type.path("presentation_encryption").path("jwks").path("keys").path(0);
         assertThat(key.path("x").asText()).isEqualTo(BANK.getX().toString());
         assertThat(key.has("d")).isFalse();
+
+        JsonNode escrow = type.path("dispute_escrow");
+        assertThat(escrow.path("policy").asText()).isEqualTo("shamir-2-of-3");
+        assertThat(escrow.path("trustees").size()).isEqualTo(3);
+        TRUSTEES.forEach((name, jwk) -> assertThat(escrow.path("trustees").path(name).path("x").asText()).isEqualTo(jwk.getX().toString()));
+    }
+
+    @Test
+    void needsThreeTrusteesWithAPublicKeyEachOrNone() {
+        assertThatCode(() -> PaymentOfferController.checkTrustees("{}")).doesNotThrowAnyException();
+        assertThatCode(() -> PaymentOfferController.checkTrustees(trustees(TRUSTEES, false))).doesNotThrowAnyException();
+        assertThatThrownBy(() -> PaymentOfferController.checkTrustees(trustees(TRUSTEES, true)))
+                .hasMessageContaining("private key").hasMessageNotContaining(TRUSTEES.get("bank").getD().toString());
+        assertThatThrownBy(() -> PaymentOfferController.checkTrustees(trustees(Map.of("bank", BANK, "scheme", newKey()), false)))
+                .hasMessageContaining("three");
+        assertThatThrownBy(() -> PaymentOfferController.checkTrustees(trustees(Map.of("bank", BANK, "scheme", BANK, "regulator", newKey()), false)))
+                .hasMessageContaining("twice");
+        assertThatThrownBy(() -> PaymentOfferController.checkTrustees("[]")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> PaymentOfferController.checkTrustees("nonsense")).isInstanceOf(IllegalStateException.class);
+    }
+
+    private static String trustees(Map<String, ECKey> keys, boolean withPrivate) {
+        ObjectNode json = MAPPER.createObjectNode();
+        keys.forEach((name, key) -> json.set(name, MAPPER.valueToTree((withPrivate ? key : key.toPublicJWK()).toJSONObject())));
+        return json.toString();
     }
 
     @Test
@@ -101,10 +129,10 @@ class PaymentCredentialTest {
 
     @Test
     void publishesOnlyAPublicBankKey() {
-        assertThatCode(() -> PaymentOfferController.checkBankKey(BANK.toPublicJWK().toJSONString())).doesNotThrowAnyException();
-        assertThatThrownBy(() -> PaymentOfferController.checkBankKey(BANK.toJSONString()))
+        assertThatCode(() -> PaymentOfferController.checkPublicKey("KEY", BANK.toPublicJWK().toJSONString())).doesNotThrowAnyException();
+        assertThatThrownBy(() -> PaymentOfferController.checkPublicKey("KEY", BANK.toJSONString()))
                 .hasMessageContaining("private key").hasMessageNotContaining(BANK.getD().toString());
-        assertThatThrownBy(() -> PaymentOfferController.checkBankKey("{}")).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> PaymentOfferController.checkPublicKey("KEY", "{}")).isInstanceOf(IllegalStateException.class);
     }
 
     /** Asks for a credential with a new software key. */

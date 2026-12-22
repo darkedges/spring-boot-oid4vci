@@ -12,6 +12,8 @@ import com.darkedges.oid4vci.issuer.IssuerMetadataTemplates;
 import com.darkedges.oid4vci.issuer.PreAuthorizedCodeService;
 import com.darkedges.oid4vci.issuer.PreAuthorizedCodeSession;
 import com.darkedges.oid4vci.issuer.web.IssuerContextResolver;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.nimbusds.jose.jwk.Curve;
@@ -30,9 +32,11 @@ import java.text.ParseException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Demo-only (profile "payment"): offers a made-up bank account as a payment credential, needing a transaction code. The code comes
@@ -52,28 +56,49 @@ public class PaymentOfferController {
     private final IssuerContextResolver issuers;
 
     public PaymentOfferController(PreAuthorizedCodeService codes, IssuerMetadataTemplates templates, IssuerContextResolver issuers,
-                                  @Value("${demo.payment.bank-encryption-jwk}") String bankKey) {
-        checkBankKey(bankKey);
+                                  @Value("${demo.payment.bank-encryption-jwk}") String bankKey,
+                                  @Value("${demo.payment.escrow-trustees}") String trustees) {
+        checkPublicKey("PAYMENT_BANK_ENCRYPTION_JWK", bankKey);
+        checkTrustees(trustees);
         this.codes = codes;
         this.templates = templates;
         this.issuers = issuers;
     }
 
     /** The key is published in the Type Metadata, so a private one must stop the issuer before it is served. */
-    static void checkBankKey(String jwk) {
+    static void checkPublicKey(String setting, String jwk) {
         ECKey key;
         try {
             key = ECKey.parse(jwk);
         } catch (ParseException | RuntimeException e) {
             // Without the cause: its message could repeat the key.
-            throw new IllegalStateException("PAYMENT_BANK_ENCRYPTION_JWK is not an EC key in JWK form");
+            throw new IllegalStateException(setting + " is not an EC key in JWK form");
         }
         if (key.isPrivate()) {
-            throw new IllegalStateException("PAYMENT_BANK_ENCRYPTION_JWK is a private key; set only its public part");
+            throw new IllegalStateException(setting + " is a private key; set only its public part");
         }
         if (!Curve.P_256.equals(key.getCurve())) {
-            throw new IllegalStateException("PAYMENT_BANK_ENCRYPTION_JWK must be a P-256 key");
+            throw new IllegalStateException(setting + " must be a P-256 key");
         }
+    }
+
+    /** None, or three with a key each. Two with the same key would let one of them open a sealed copy alone. */
+    static void checkTrustees(String json) {
+        JsonNode trustees;
+        try {
+            trustees = MAPPER.readTree(json);
+        } catch (JsonProcessingException e) {
+            // Without the cause: its message could repeat a key.
+            throw new IllegalStateException("PAYMENT_ESCROW_TRUSTEES is not JSON");
+        }
+        if (!trustees.isObject() || (!trustees.isEmpty() && trustees.size() != 3)) {
+            throw new IllegalStateException("PAYMENT_ESCROW_TRUSTEES must name three trustees, or none");
+        }
+        Set<String> keys = new HashSet<>();
+        trustees.forEach(jwk -> {
+            checkPublicKey("PAYMENT_ESCROW_TRUSTEES", jwk.toString());
+            if (!keys.add(jwk.path("x").asText())) throw new IllegalStateException("PAYMENT_ESCROW_TRUSTEES names the same key twice");
+        });
     }
 
     @PostMapping(value = "/demo/payment-offer", produces = MediaType.APPLICATION_JSON_VALUE)

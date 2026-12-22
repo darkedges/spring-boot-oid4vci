@@ -11,6 +11,8 @@ demo:
       "cryptographic_binding_methods_supported":["jwk"]}
     # Public: it is served in the Type Metadata.
     bank-encryption-jwk: ${PAYMENT_BANK_ENCRYPTION_JWK}
+    # Who can open a payment's sealed copy in a dispute, any two of the three. Public keys: they are served in the Type Metadata too.
+    escrow-trustees: ${PAYMENT_ESCROW_TRUSTEES:{}}
 
 oid4vci:
   issuer:
@@ -20,4 +22,5 @@ oid4vci:
       {"PaymentAccount":{"name":"Demo Bank payment account",
       "category":"urn:eu:europa:ec:eudi:sua:sca",
       "transaction_data_types":{"urn:eudi:sca:payment:1":{}},
-      "presentation_encryption":{"jwks":{"keys":[${demo.payment.bank-encryption-jwk}]},"enc":"A256GCM"}}}
+      "presentation_encryption":{"jwks":{"keys":[${demo.payment.bank-encryption-jwk}]},"enc":"A256GCM"},
+      "dispute_escrow":{"policy":"shamir-2-of-3","trustees":${demo.payment.escrow-trustees}}}}

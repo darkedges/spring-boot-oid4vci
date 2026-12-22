@@ -76,6 +76,12 @@ issuer doesn't start without them:
 - **`PAYMENT_BANK_ENCRYPTION_JWK`**: the bank's **public** P-256 encryption key, as a JWK. The wallet encrypts each payment to it, so the
   merchant can't read it. A private key is refused, because this is published.
 
+One more is optional:
+
+- **`PAYMENT_ESCROW_TRUSTEES`**: who can open a payment's sealed copy in a dispute, any two of the three together, as
+  `{"bank":<jwk>,"scheme":<jwk>,"regulator":<jwk>}`. **Public** P-256 keys. They are served as `dispute_escrow` in the Type Metadata, so
+  the wallet takes them from the bank, never from a shop. An account keeps the ones it was issued with.
+
 The issuer's page then shows **Add a payment account to the wallet**. The account is made up and the same for everyone, and the page
 shows the code that a real bank would send separately.
 

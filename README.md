@@ -361,7 +361,10 @@ setting) the issuer serves the OID4VCI Notification Endpoint and advertises `not
 - **What is checked:** the chain ends at one of Google's root keys; the key was made in secure hardware for this nonce, can only
   sign, and needs a strong biometric (never a PIN) for every signature; the phone is locked and runs its maker's software; and the
   app is accepted.
-- **Not checked:** Google's list of revoked attestation keys. Leaked keys exist, so check it before relying on this in production.
+- **Revoked keys:** no certificate in the chain may be on [Google's list](https://android.googleapis.com/attestation/status). The issuer
+  fetches the list when it first needs it and then about once a day. If it can't, it uses its last copy for up to 3 days, then answers
+  503 instead of issuing. An issuer that can't reach the internet needs a copy:
+  **`oid4vci.issuer.attestation-revocation-list`** is its address.
 - **`oid4vci.issuer.type-metadata`** adds members to a configuration's SD-JWT VC Type Metadata, as a JSON object keyed by
   configuration id. A payment credential uses it for `category` and `transaction_data_types`.
 

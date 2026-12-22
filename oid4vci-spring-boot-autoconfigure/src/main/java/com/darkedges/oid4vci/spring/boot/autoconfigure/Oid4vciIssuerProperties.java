@@ -1,7 +1,9 @@
 package com.darkedges.oid4vci.spring.boot.autoconfigure;
 
+import com.darkedges.oid4vci.issuer.attestation.GoogleAttestationRevocations;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.net.URI;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
@@ -98,6 +100,10 @@ public class Oid4vciIssuerProperties {
      * issued. */
     private List<String> androidApps = List.of();
 
+    /** Where the list of revoked Android attestation keys is fetched. Google's own, unless this issuer can't reach the internet and is
+     * given a copy to use. There is no way to turn the check off. */
+    private URI attestationRevocationList = GoogleAttestationRevocations.STATUS_LIST;
+
     /** Extra SD-JWT VC Type Metadata members, as one JSON object keyed by {@code credential_configuration_id}. */
     private String typeMetadata;
 
@@ -115,6 +121,14 @@ public class Oid4vciIssuerProperties {
 
     public void setAndroidApps(List<String> androidApps) {
         this.androidApps = androidApps;
+    }
+
+    public URI getAttestationRevocationList() {
+        return attestationRevocationList;
+    }
+
+    public void setAttestationRevocationList(URI attestationRevocationList) {
+        this.attestationRevocationList = attestationRevocationList;
     }
 
     public String getTypeMetadata() {

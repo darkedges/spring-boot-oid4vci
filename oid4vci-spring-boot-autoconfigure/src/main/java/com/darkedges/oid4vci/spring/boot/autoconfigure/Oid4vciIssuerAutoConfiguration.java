@@ -56,6 +56,8 @@ import com.darkedges.oid4vci.issuer.web.TokenController;
 import com.darkedges.oid4vp.core.dcql.CredentialFormat;
 import com.darkedges.oid4vci.issuer.attestation.AndroidApp;
 import com.darkedges.oid4vci.issuer.attestation.AndroidKeyAttestationVerifier;
+import com.darkedges.oid4vci.issuer.attestation.AttestationRevocations;
+import com.darkedges.oid4vci.issuer.attestation.GoogleAttestationRevocations;
 import com.darkedges.oid4vci.issuer.attestation.GoogleAttestationRoots;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -245,11 +247,18 @@ public class Oid4vciIssuerAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public ProofOfPossessionValidator proofOfPossessionValidator(NonceService nonceService, Oid4vciIssuerProperties properties) {
+    public AttestationRevocations attestationRevocations(Oid4vciIssuerProperties properties) {
+        return new GoogleAttestationRevocations(properties.getAttestationRevocationList(), Clock.systemUTC());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public ProofOfPossessionValidator proofOfPossessionValidator(NonceService nonceService, Oid4vciIssuerProperties properties,
+                                                                 AttestationRevocations revocations) {
         Set<AndroidApp> apps = properties.getAndroidApps().stream()
                 .filter(app -> !app.isBlank()).map(AndroidApp::parse).collect(Collectors.toSet());
         return new ProofOfPossessionValidator(nonceService, Clock.systemUTC(), properties.getProofClockSkew(),
-                new AndroidKeyAttestationVerifier(GoogleAttestationRoots.keys(), apps, Clock.systemUTC()),
+                new AndroidKeyAttestationVerifier(GoogleAttestationRoots.keys(), apps, revocations, Clock.systemUTC()),
                 properties.getHardwareKeyConfigurations());
     }
 

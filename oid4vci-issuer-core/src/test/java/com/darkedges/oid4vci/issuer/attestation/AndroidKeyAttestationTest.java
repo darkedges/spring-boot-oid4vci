@@ -65,12 +65,13 @@ class AndroidKeyAttestationTest {
     private static final byte[] CHALLENGE = "nonce-1".getBytes(StandardCharsets.UTF_8);
     private static final byte[] APP_DIGEST = new byte[32];
     private static final AndroidApp APP = new AndroidApp("com.example.wallet", HexFormat.ofDelimiter(":").formatHex(APP_DIGEST));
+    private static final AttestationRevocations NONE_REVOKED = serialNumber -> false;
     private static final KeyPair ROOT = newKey("secp384r1");
     private static final KeyPair INTERMEDIATE = newKey("secp256r1");
     private static final KeyPair LEAF = newKey("secp256r1");
 
     private final AndroidKeyAttestationVerifier verifier =
-            new AndroidKeyAttestationVerifier(Set.of(ROOT.getPublic()), Set.of(APP), CLOCK);
+            new AndroidKeyAttestationVerifier(Set.of(ROOT.getPublic()), Set.of(APP), NONE_REVOKED, CLOCK);
 
     /** A key as a phone describes it. A test changes one thing. */
     private static final class Description {
@@ -154,14 +155,14 @@ class AndroidKeyAttestationTest {
     @Test
     void refusesEveryKeyWithoutAcceptedApps() throws Exception {
         List<X509Certificate> chain = chain(d -> { });
-        var none = new AndroidKeyAttestationVerifier(Set.of(ROOT.getPublic()), Set.of(), CLOCK);
+        var none = new AndroidKeyAttestationVerifier(Set.of(ROOT.getPublic()), Set.of(), NONE_REVOKED, CLOCK);
         assertThatThrownBy(() -> none.verify(chain, CHALLENGE)).hasMessageContaining("app that is not accepted");
     }
 
     @Test
     void refusesABrokenChain() throws Exception {
         List<X509Certificate> good = chain(d -> { });
-        var google = new AndroidKeyAttestationVerifier(GoogleAttestationRoots.keys(), Set.of(APP), CLOCK);
+        var google = new AndroidKeyAttestationVerifier(GoogleAttestationRoots.keys(), Set.of(APP), NONE_REVOKED, CLOCK);
         assertThatThrownBy(() -> google.verify(good, CHALLENGE)).hasMessageContaining("trusted root");
         assertThatThrownBy(() -> verifier.verify(good.subList(0, 2), CHALLENGE)).hasMessageContaining("trusted root");
         assertThatThrownBy(() -> verifier.verify(List.of(good.get(0), good.get(2)), CHALLENGE)).hasMessageContaining("not signed by the next");
@@ -171,6 +172,25 @@ class AndroidKeyAttestationTest {
         List<X509Certificate> expired = new ArrayList<>(good);
         expired.set(1, certificate("intermediate", INTERMEDIATE, "root", ROOT, NOW.minus(Duration.ofDays(1)), null));
         assertThatThrownBy(() -> verifier.verify(expired, CHALLENGE)).hasMessageContaining("not valid now");
+    }
+
+    @Test
+    void refusesAChainWithARevokedCertificate() throws Exception {
+        List<X509Certificate> chain = chain(d -> { });
+        for (X509Certificate revoked : chain) {
+            var strict = new AndroidKeyAttestationVerifier(Set.of(ROOT.getPublic()), Set.of(APP), revoked.getSerialNumber()::equals, CLOCK);
+            assertThatThrownBy(() -> strict.verify(chain, CHALLENGE)).isInstanceOf(Oid4vciException.class).hasMessageContaining("revoked");
+        }
+    }
+
+    @Test
+    void asksAboutRevocationOnlyForAnOtherwiseGoodAttestation() throws Exception {
+        AttestationRevocations down = serialNumber -> { throw new AttestationRevocations.UnavailableException("down", null); };
+        var strict = new AndroidKeyAttestationVerifier(Set.of(ROOT.getPublic()), Set.of(APP), down, CLOCK);
+        List<X509Certificate> bad = chain(d -> d.locked = false);
+        assertThatThrownBy(() -> strict.verify(bad, CHALLENGE)).hasMessageContaining("unlocked");
+        List<X509Certificate> good = chain(d -> { });
+        assertThatThrownBy(() -> strict.verify(good, CHALLENGE)).isInstanceOf(AttestationRevocations.UnavailableException.class);
     }
 
     /** Somebody with one real attested key must not be able to sign a description of a key that isn't in hardware. */
@@ -282,7 +302,7 @@ class AndroidKeyAttestationTest {
 
     private static X509Certificate certificate(String subject, KeyPair key, String issuer, KeyPair issuerKey, Instant notAfter,
                                                byte[] description) throws Exception {
-        var builder = new JcaX509v3CertificateBuilder(new X500Name("CN=" + issuer), BigInteger.ONE,
+        var builder = new JcaX509v3CertificateBuilder(new X500Name("CN=" + issuer), new BigInteger(subject.getBytes(StandardCharsets.UTF_8)),
                 Date.from(NOW.minus(Duration.ofDays(30))), Date.from(notAfter), new X500Name("CN=" + subject), key.getPublic());
         if (description != null) {
             builder.addExtension(new ASN1ObjectIdentifier(AndroidKeyAttestationVerifier.EXTENSION), false, description);

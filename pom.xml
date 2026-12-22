@@ -24,6 +24,7 @@
          (SignedJWT, ECKey, ...) cross the module boundary between oid4vci and the reused oid4vp
          format modules. -->
     <nimbus-jose-jwt.version>10.9.1</nimbus-jose-jwt.version>
+    <bcpkix.version>1.81</bcpkix.version>
     <junit-bom.version>5.13.1</junit-bom.version>
     <assertj.version>3.27.6</assertj.version>
     <snakeyaml.version>2.5</snakeyaml.version>

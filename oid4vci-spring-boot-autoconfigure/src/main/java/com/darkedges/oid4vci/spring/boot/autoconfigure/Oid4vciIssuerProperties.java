@@ -3,6 +3,8 @@ package com.darkedges.oid4vci.spring.boot.autoconfigure;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
 import java.time.Duration;
+import java.util.List;
+import java.util.Set;
 
 /**
  * {@code oid4vci.issuer.*} configuration properties, shaped after oid4vp's own {@code Oid4vpProperties}.
@@ -86,6 +88,42 @@ public class Oid4vciIssuerProperties {
      * and turning it on unconditionally would break every existing {@code attest_jwt_client_auth} Wallet
      * integration that doesn't yet call it. */
     private String attestationChallengeEndpointPath;
+
+    /** The {@code credential_configuration_id}s issued only to a key in an Android phone's secure hardware that needs a strong
+     * biometric for every signature. The wallet proves it with a key attestation in the proof's {@code x5c}. */
+    private Set<String> hardwareKeyConfigurations = Set.of();
+
+    /** The Android apps whose key attestations are accepted, each as {@code package.name=sha256}, where the hash is that of the
+     * app's signing certificate. Without any, no {@code x5c} proof is accepted, so {@link #hardwareKeyConfigurations} cannot be
+     * issued. */
+    private List<String> androidApps = List.of();
+
+    /** Extra SD-JWT VC Type Metadata members, as one JSON object keyed by {@code credential_configuration_id}. */
+    private String typeMetadata;
+
+    public Set<String> getHardwareKeyConfigurations() {
+        return hardwareKeyConfigurations;
+    }
+
+    public void setHardwareKeyConfigurations(Set<String> hardwareKeyConfigurations) {
+        this.hardwareKeyConfigurations = hardwareKeyConfigurations;
+    }
+
+    public List<String> getAndroidApps() {
+        return androidApps;
+    }
+
+    public void setAndroidApps(List<String> androidApps) {
+        this.androidApps = androidApps;
+    }
+
+    public String getTypeMetadata() {
+        return typeMetadata;
+    }
+
+    public void setTypeMetadata(String typeMetadata) {
+        this.typeMetadata = typeMetadata;
+    }
 
     public String getCredentialEndpointPath() {
         return credentialEndpointPath;

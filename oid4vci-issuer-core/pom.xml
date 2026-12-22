@@ -45,5 +45,12 @@
       <artifactId>oid4vci-test-fixtures</artifactId>
       <scope>test</scope>
     </dependency>
+    <!-- Makes the certificate chains the key attestation tests use. -->
+    <dependency>
+      <groupId>org.bouncycastle</groupId>
+      <artifactId>bcpkix-jdk18on</artifactId>
+      <version>${bcpkix.version}</version>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
 </project>

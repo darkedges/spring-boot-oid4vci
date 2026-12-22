@@ -339,6 +339,19 @@ setting) the issuer serves the OID4VCI Notification Endpoint and advertises `not
   `.dPoP(dpop -> dpop.authenticationConverter(new IssuerDpopAuthenticationConverter(issuers)))`. That converter also makes DPoP
   work for path-routed tenants, where the plain request URL lacks `/t/<slug>`.
 
+**Hardware keys (Android key attestation).** A credential configuration can be issued only to a key in a phone's secure hardware.
+- **`oid4vci.issuer.hardware-key-configurations`** lists those `credential_configuration_id`s. Other configurations still take a `jwk`.
+- **`oid4vci.issuer.android-apps`** lists the accepted apps as `package.name=sha256`, the hash being that of the app's signing
+  certificate. Without any, every `x5c` proof is refused.
+- **The wallet** uses the UTF-8 bytes of the `c_nonce` as the attestation challenge when it makes the key, and sends the
+  certificate chain as `x5c` in the proof's header, instead of `jwk`.
+- **What is checked:** the chain ends at one of Google's root keys; the key was made in secure hardware for this nonce, can only
+  sign, and needs a strong biometric (never a PIN) for every signature; the phone is locked and runs its maker's software; and the
+  app is accepted.
+- **Not checked:** Google's list of revoked attestation keys. Leaked keys exist, so check it before relying on this in production.
+- **`oid4vci.issuer.type-metadata`** adds members to a configuration's SD-JWT VC Type Metadata, as a JSON object keyed by
+  configuration id. A payment credential uses it for `category` and `transaction_data_types`.
+
 **Persistent stores (`oid4vci-issuer-jdbc`).** Add the module and set `oid4vci.issuer.store.type=jdbc`. The issuer then keeps what it
 holds between requests in PostgreSQL, through the application's `DataSource`, instead of in memory: codes, PAR requests, nonces,
 offers, the claims behind access tokens, and DPoP and attestation replay records. Several instances share it, and it survives a restart.

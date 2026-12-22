@@ -190,7 +190,7 @@ public class CredentialController {
         List<ECKey> holderKeys = new ArrayList<>();
         List<IssuanceHook.Attempt> attempts = new ArrayList<>();
         for (String proofJwt : proofJwts) {
-            ECKey holderKey = proofValidator.verify(context, proofJwt, metadata.credentialIssuer().toString());
+            ECKey holderKey = proofValidator.verify(context, proofJwt, metadata.credentialIssuer().toString(), configurationId);
             String thumbprint = thumbprint(holderKey);
             if (pinnedHolder.isPresent() && !pinnedHolder.get().equals(thumbprint)) {
                 throw new Oid4vciException(Oid4vciErrorCode.INVALID_PROOF, "the proof's key is not the key this offer is bound to");

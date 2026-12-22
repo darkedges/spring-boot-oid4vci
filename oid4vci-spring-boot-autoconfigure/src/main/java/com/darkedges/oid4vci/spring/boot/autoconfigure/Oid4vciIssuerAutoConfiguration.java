@@ -54,6 +54,11 @@ import com.darkedges.oid4vci.issuer.web.PushedAuthorizationRequestController;
 import com.darkedges.oid4vci.issuer.web.SdJwtVcTypeMetadataController;
 import com.darkedges.oid4vci.issuer.web.TokenController;
 import com.darkedges.oid4vp.core.dcql.CredentialFormat;
+import com.darkedges.oid4vci.issuer.attestation.AndroidApp;
+import com.darkedges.oid4vci.issuer.attestation.AndroidKeyAttestationVerifier;
+import com.darkedges.oid4vci.issuer.attestation.GoogleAttestationRoots;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -79,6 +84,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * Auto-configures the supporting beans for an Issuer using {@code oid4vci-issuer-web}'s controllers: the
@@ -239,7 +246,11 @@ public class Oid4vciIssuerAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public ProofOfPossessionValidator proofOfPossessionValidator(NonceService nonceService, Oid4vciIssuerProperties properties) {
-        return new ProofOfPossessionValidator(nonceService, Clock.systemUTC(), properties.getProofClockSkew());
+        Set<AndroidApp> apps = properties.getAndroidApps().stream()
+                .filter(app -> !app.isBlank()).map(AndroidApp::parse).collect(Collectors.toSet());
+        return new ProofOfPossessionValidator(nonceService, Clock.systemUTC(), properties.getProofClockSkew(),
+                new AndroidKeyAttestationVerifier(GoogleAttestationRoots.keys(), apps, Clock.systemUTC()),
+                properties.getHardwareKeyConfigurations());
     }
 
     @Bean
@@ -351,8 +362,22 @@ public class Oid4vciIssuerAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
-    public SdJwtVcTypeMetadataController sdJwtVcTypeMetadataController(IssuerMetadataTemplates templates, IssuerContextResolver issuers) {
-        return new SdJwtVcTypeMetadataController(templates, issuers);
+    public SdJwtVcTypeMetadataController sdJwtVcTypeMetadataController(
+            IssuerMetadataTemplates templates, IssuerContextResolver issuers, Oid4vciIssuerProperties properties) {
+        SdJwtVcTypeMetadataController controller = new SdJwtVcTypeMetadataController(templates, issuers);
+        controller.setExtraMembers(typeMetadata(properties.getTypeMetadata()));
+        return controller;
+    }
+
+    private static Map<String, ObjectNode> typeMetadata(String json) {
+        if (json == null || json.isBlank()) {
+            return Map.of();
+        }
+        try {
+            return new ObjectMapper().readValue(json, new TypeReference<Map<String, ObjectNode>>() { });
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("oid4vci.issuer.type-metadata must be a JSON object of objects", e);
+        }
     }
 
     @Bean

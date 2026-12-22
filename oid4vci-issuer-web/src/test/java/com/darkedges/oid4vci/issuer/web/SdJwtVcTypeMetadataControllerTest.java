@@ -42,6 +42,22 @@ class SdJwtVcTypeMetadataControllerTest {
     }
 
     @Test
+    void servesConfiguredMembersWithoutLettingThemReplaceTheVct() throws Exception {
+        CredentialIssuerMetadataTemplate template = new CredentialIssuerMetadataTemplate(
+                "/credential", Optional.empty(),
+                Map.of("PaymentAccount", new SdJwtVcCredentialConfiguration(
+                        "/vct/PaymentAccount", List.of(), Map.of(), List.of(), List.of(), Optional.empty())));
+        SdJwtVcTypeMetadataController controller = new SdJwtVcTypeMetadataController(template);
+        controller.setExtraMembers(Map.of("PaymentAccount", (com.fasterxml.jackson.databind.node.ObjectNode) MAPPER.readTree(
+                "{\"category\":\"urn:eudi:sca\",\"vct\":\"https://elsewhere.example\"}")));
+
+        JsonNode body = MAPPER.readTree(controller.typeMetadata("PaymentAccount", request()).getBody());
+
+        assertThat(body.get("category").asText()).isEqualTo("urn:eudi:sca");
+        assertThat(body.get("vct").asText()).isEqualTo("https://issuer.zkp.au/vct/PaymentAccount");
+    }
+
+    @Test
     void returnsNotFoundForAnUnknownConfigurationId() {
         CredentialIssuerMetadataTemplate template = new CredentialIssuerMetadataTemplate(
                 "/credential", Optional.empty(),

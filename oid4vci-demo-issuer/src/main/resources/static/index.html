@@ -249,6 +249,7 @@
     status.className = 'status';
     try {
       const res = await fetch(tenantPrefix + '/demo/payment-offer', { method: 'POST' });
+      if (res.status === 403) throw new Error('the bank can\'t add an account right now. Please contact the bank.');
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const { offer, tx_code } = await res.json();
       document.getElementById('paymentCode').textContent = tx_code;

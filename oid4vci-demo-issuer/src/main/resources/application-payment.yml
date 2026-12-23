@@ -13,6 +13,8 @@ demo:
     bank-encryption-jwk: ${PAYMENT_BANK_ENCRYPTION_JWK}
     # Who can open a payment's sealed copy in a dispute, any two of the three. Public keys: they are served in the Type Metadata too.
     escrow-trustees: ${PAYMENT_ESCROW_TRUSTEES:{}}
+    # Where to ask the bank whether its customer may add an account now. Empty: never asked.
+    account-check-url: ${PAYMENT_ACCOUNT_CHECK_URL:}
 
 oid4vci:
   issuer:

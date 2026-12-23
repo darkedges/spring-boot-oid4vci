@@ -12,6 +12,8 @@ import com.nimbusds.jose.jwk.ECKey;
 import com.nimbusds.jose.jwk.gen.ECKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -19,6 +21,10 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -26,6 +32,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.Date;
+import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -47,10 +54,55 @@ class PaymentCredentialTest {
     static void settings(DynamicPropertyRegistry registry) {
         registry.add("PAYMENT_BANK_ENCRYPTION_JWK", () -> BANK.toPublicJWK().toJSONString());
         registry.add("PAYMENT_ESCROW_TRUSTEES", () -> trustees(TRUSTEES, false));
+        registry.add("PAYMENT_ACCOUNT_CHECK_URL", () -> "http://localhost:" + BANK_SERVER.getAddress().getPort() + "/accounts/check");
         registry.add("PAYMENT_ANDROID_APPS", () -> "com.example.wallet=" + "00".repeat(32));
     }
 
     @LocalServerPort int port;
+
+    /** What the bank answers when asked whether an account may be added: a status and a body. */
+    private static volatile Map.Entry<Integer, String> bankAnswer = Map.entry(200, "{\"allowed\":true}");
+    private static volatile String bankWasAsked;
+    private static final HttpServer BANK_SERVER = bankServer();
+
+    private static HttpServer bankServer() {
+        try {
+            HttpServer server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+            server.createContext("/accounts/check", exchange -> {
+                bankWasAsked = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                byte[] body = bankAnswer.getValue().getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(bankAnswer.getKey(), body.length);
+                exchange.getResponseBody().write(body);
+                exchange.close();
+            });
+            server.start();
+            return server;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    @AfterAll
+    static void stopBank() {
+        BANK_SERVER.stop(0);
+    }
+
+    @Test
+    void isOfferedOnlyWhenTheBankClearlySaysYes() throws Exception {
+        json(post("/demo/payment-offer", "application/json", "", null));
+        assertThat(MAPPER.readTree(bankWasAsked)).isEqualTo(MAPPER.createObjectNode().put("account_ref", "acct_tok_9f2c1e"));
+        try {
+            for (Map.Entry<Integer, String> answer : List.of(Map.entry(200, "{\"allowed\":false}"), Map.entry(200, "{}"), Map.entry(200, "{\"allowed\":\"true\"}"),
+                    Map.entry(200, "nonsense"), Map.entry(200, ""), Map.entry(500, "{\"allowed\":true}"))) {
+                bankAnswer = answer;
+                HttpResponse<String> refused = post("/demo/payment-offer", "application/json", "", null);
+                assertThat(refused.statusCode()).as(answer.toString()).isEqualTo(403);
+                assertThat(refused.body()).doesNotContain("tx_code");
+            }
+        } finally {
+            bankAnswer = Map.entry(200, "{\"allowed\":true}");
+        }
+    }
 
     @Test
     void describesThePaymentAccount() throws Exception {
